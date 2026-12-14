@@ -1,10 +1,12 @@
-# flutter-music-player (`spotify_app`)
+# flutter-music-player
 
-A sleek Flutter music streaming application powered by `newpipeextractor_dart`, `just_audio`, `audio_service`, `flutter_riverpod`, and `hive_ce`.
+An open-source Flutter music streaming application powered by `newpipeextractor_dart`, `just_audio`, `audio_service`, `flutter_riverpod`, and `hive_ce`.
 
+- **App Name**: `Music Player` (configured in `lib/config.dart` and `android/app/src/main/AndroidManifest.xml`; override Dart display name optionally via `--dart-define=APP_NAME=...`)
 - **Package / Application ID**: `com.personal.spotify_app`
 - **Version**: `1.0.0+1`
-- **App Name**: `Spotify` (configured in `lib/config.dart` and `android/app/src/main/AndroidManifest.xml`)
+
+> **Disclaimer**: Independent open-source project built for personal and educational use. Not affiliated with, endorsed by, or connected to Spotify AB or YouTube.
 
 ---
 
@@ -167,3 +169,9 @@ Configured in `android/app/src/main/AndroidManifest.xml`:
 - `WAKE_LOCK` — continuous background playback
 - `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK` — media notification & service
 - `POST_NOTIFICATIONS` — playback controls notification on Android 13+
+
+---
+
+## License
+
+Licensed under the [MIT License](LICENSE).
