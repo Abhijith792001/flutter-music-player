@@ -50,29 +50,56 @@ class _MainShellState extends ConsumerState<MainShell> {
       },
     );
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: Stack(
-        children: [
-          IndexedStack(
-            index: _selectedIndex,
-            children: [
-              HomeScreen(onSearchQuery: _openSearchWithQuery),
-              const SearchScreen(),
-              const LibraryScreen(),
-            ],
-          ),
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: MiniPlayer(),
-          ),
-        ],
-      ),
-      bottomNavigationBar: _SpotifyBottomNavBar(
-        selectedIndex: _selectedIndex,
-        onTap: _selectTab,
+    final searchState = ref.watch(searchProvider);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final hasSearchStepBack = _selectedIndex == 1 &&
+        (searchState.isInputActive ||
+            searchState.hasSearched ||
+            searchState.showSuggestions ||
+            searchState.query.isNotEmpty);
+    final canPopApp =
+        _selectedIndex == 0 && !keyboardOpen && !hasSearchStepBack;
+
+    return PopScope(
+      canPop: canPopApp,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (keyboardOpen) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          return;
+        }
+        if (hasSearchStepBack) {
+          ref.read(searchProvider.notifier).exitSearchMode();
+          return;
+        }
+        if (_selectedIndex != 0) {
+          _selectTab(0);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        body: Stack(
+          children: [
+            IndexedStack(
+              index: _selectedIndex,
+              children: [
+                HomeScreen(onSearchQuery: _openSearchWithQuery),
+                const SearchScreen(),
+                const LibraryScreen(),
+              ],
+            ),
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: MiniPlayer(),
+            ),
+          ],
+        ),
+        bottomNavigationBar: _SpotifyBottomNavBar(
+          selectedIndex: _selectedIndex,
+          onTap: _selectTab,
+        ),
       ),
     );
   }

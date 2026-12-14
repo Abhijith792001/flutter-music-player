@@ -3,6 +3,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/data/music_source.dart';
+import 'package:spotify_app/models/track.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/player_provider.dart';
 import 'package:spotify_app/providers/search_provider.dart';
@@ -25,6 +26,7 @@ class SearchScreen extends ConsumerStatefulWidget {
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   Timer? _debounce;
 
@@ -38,6 +40,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
+    _focusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -78,81 +81,161 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     _controller.clear();
     setState(() {});
     ref.read(searchProvider.notifier).clear();
+    _focusNode.requestFocus();
+  }
+
+  void _openSearchInput() {
+    ref.read(searchProvider.notifier).enterSearchMode();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _exitSearchInput() {
+    _debounce?.cancel();
+    _focusNode.unfocus();
+    _controller.clear();
+    setState(() {});
+    ref.read(searchProvider.notifier).exitSearchMode();
+  }
+
+  void _fillQueryFromSuggestion(String value) {
+    _debounce?.cancel();
+    _controller.text = value;
+    _controller.selection = TextSelection.collapsed(offset: value.length);
+    setState(() {});
+    _focusNode.requestFocus();
+    ref.read(searchProvider.notifier).fetchSuggestions(value);
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<String>(
-      searchProvider.select((s) => s.query),
-      (_, nextQuery) {
-        if (nextQuery.isNotEmpty && _controller.text != nextQuery) {
-          _controller.text = nextQuery;
-          _controller.selection =
-              TextSelection.collapsed(offset: nextQuery.length);
-          setState(() {});
-        }
-      },
-    );
+    ref.listen<SearchState>(searchProvider, (prev, next) {
+      if (next.query.isNotEmpty && _controller.text != next.query) {
+        _controller.text = next.query;
+        _controller.selection =
+            TextSelection.collapsed(offset: next.query.length);
+        setState(() {});
+      } else if (prev != null &&
+          prev.isInputActive &&
+          !next.isInputActive &&
+          next.query.isEmpty) {
+        _debounce?.cancel();
+        _focusNode.unfocus();
+        _controller.clear();
+        setState(() {});
+      }
+    });
 
     final searchState = ref.watch(searchProvider);
     final playerState = ref.watch(playerProvider);
     final history = ref.watch(searchHistoryProvider);
     final textTheme = Theme.of(context).textTheme;
+    final inActiveSearch =
+        searchState.isInputActive || searchState.hasSearched;
 
     return SafeArea(
       bottom: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Text('Search', style: textTheme.headlineMedium),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              height: 46,
-              decoration: BoxDecoration(
-                color: AppColors.textPrimary,
+          if (!inActiveSearch) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Text('Search', style: textTheme.headlineMedium),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-              ),
-              child: TextField(
-                controller: _controller,
-                onChanged: _onQueryChanged,
-                onSubmitted: _submitSearch,
-                textInputAction: TextInputAction.search,
-                style: textTheme.bodyLarge?.copyWith(
-                  color: AppColors.black,
-                  fontWeight: FontWeight.w500,
-                ),
-                cursorColor: AppColors.black,
-                decoration: InputDecoration(
-                  hintText: 'What do you want to listen to?',
-                  hintStyle: textTheme.bodyLarge?.copyWith(
-                    color: AppColors.black.withValues(alpha: 0.65),
-                    fontWeight: FontWeight.w500,
+                onTap: _openSearchInput,
+                child: Container(
+                  height: 46,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.textPrimary,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  prefixIcon: const Icon(
-                    Icons.search_rounded,
-                    color: AppColors.black,
-                    size: 24,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.search_rounded,
+                        color: AppColors.black,
+                        size: 24,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'What do you want to listen to?',
+                        style: textTheme.bodyLarge?.copyWith(
+                          color: AppColors.black.withValues(alpha: 0.7),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-                  suffixIcon: _controller.text.isNotEmpty
-                      ? IconButton(
-                          onPressed: _clearQuery,
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            color: AppColors.black,
-                            size: 22,
-                          ),
-                        )
-                      : null,
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 ),
               ),
             ),
-          ),
+          ] else
+            Container(
+              color: AppColors.surface,
+              padding: const EdgeInsets.fromLTRB(4, 8, 8, 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    onPressed: _exitSearchInput,
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  Expanded(
+                    child: Container(
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: AppColors.elevated,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: _focusNode,
+                        onChanged: _onQueryChanged,
+                        onSubmitted: _submitSearch,
+                        textInputAction: TextInputAction.search,
+                        style: textTheme.bodyLarge?.copyWith(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        cursorColor: AppColors.accentGreen,
+                        decoration: InputDecoration(
+                          hintText: 'What do you want to listen to?',
+                          hintStyle: textTheme.bodyMedium?.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          suffixIcon: _controller.text.isNotEmpty
+                              ? IconButton(
+                                  onPressed: _clearQuery,
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    color: AppColors.textSecondary,
+                                    size: 20,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (searchState.hasSearched && !searchState.showSuggestions)
             _FilterChipsRow(
               selected: searchState.filter,
@@ -176,7 +259,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       return _SuggestionsList(
         query: _controller.text.trim(),
         suggestions: searchState.suggestions,
+        livePreview: searchState.livePreview,
+        activeTrackId: playerState.currentTrack?.id,
+        isPlayerLoading: playerState.isLoading,
         onTapSuggestion: _submitSearch,
+        onFillSuggestion: _fillQueryFromSuggestion,
+        onTapTrack: (tracks, index) {
+          FocusScope.of(context).unfocus();
+          ref.read(playerProvider.notifier).playFromList(
+                tracks,
+                index,
+                sourceLabel: 'Search',
+              );
+        },
+        onPreResolveTrack: (track) =>
+            ref.read(playerProvider.notifier).preResolveTrack(track),
+        onMoreTrack: (track) => showTrackOptionsSheet(context, ref, track),
       );
     }
 
@@ -192,6 +290,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     if (!searchState.hasSearched) {
+      if (searchState.isInputActive) {
+        return _ActiveEmptySearchView(
+          history: history,
+          onTapQuery: _submitSearch,
+          onRemoveHistory: (q) =>
+              ref.read(searchHistoryProvider.notifier).removeQuery(q),
+          onClearHistory: () =>
+              ref.read(searchHistoryProvider.notifier).clear(),
+        );
+      }
       return _IdleSearchView(
         history: history,
         onTapQuery: _submitSearch,
@@ -376,34 +484,163 @@ class _SuggestionsList extends StatelessWidget {
   const _SuggestionsList({
     required this.query,
     required this.suggestions,
+    required this.livePreview,
+    required this.activeTrackId,
+    required this.isPlayerLoading,
     required this.onTapSuggestion,
+    required this.onFillSuggestion,
+    required this.onTapTrack,
+    required this.onPreResolveTrack,
+    required this.onMoreTrack,
   });
 
   final String query;
   final List<String> suggestions;
+  final SearchPageResult livePreview;
+  final String? activeTrackId;
+  final bool isPlayerLoading;
   final ValueChanged<String> onTapSuggestion;
+  final ValueChanged<String> onFillSuggestion;
+  final void Function(List<Track> tracks, int index) onTapTrack;
+  final ValueChanged<Track> onPreResolveTrack;
+  final ValueChanged<Track> onMoreTrack;
 
   @override
   Widget build(BuildContext context) {
-    final items = suggestions.isNotEmpty ? suggestions : [query];
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 88),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final text = items[index];
-        return ListTile(
-          leading: const Icon(
-            Icons.search_rounded,
-            color: AppColors.iconSubdued,
+    final textItems =
+        (suggestions.isNotEmpty ? suggestions : [query]).take(5).toList();
+    final previewArtists = livePreview.artists.take(2).toList();
+    final previewTracks = livePreview.tracks.take(6).toList();
+
+    return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.only(bottom: 92),
+      children: [
+        for (final text in textItems)
+          ListTile(
+            dense: true,
+            leading: const Icon(
+              Icons.search_rounded,
+              color: AppColors.iconSubdued,
+              size: 22,
+            ),
+            title: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              tooltip: 'Fill search',
+              onPressed: () => onFillSuggestion(text),
+              icon: const Icon(
+                Icons.north_west_rounded,
+                color: AppColors.iconSubdued,
+                size: 18,
+              ),
+            ),
+            onTap: () => onTapSuggestion(text),
           ),
-          title: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        for (final artist in previewArtists) _ArtistRow(artist: artist),
+        for (var i = 0; i < previewTracks.length; i++)
+          TrackTile(
+            track: previewTracks[i],
+            isActive: activeTrackId == previewTracks[i].id,
+            isLoading: activeTrackId == previewTracks[i].id && isPlayerLoading,
+            onTapDown: () => onPreResolveTrack(previewTracks[i]),
+            onTap: () => onTapTrack(previewTracks, i),
+            onMore: () => onMoreTrack(previewTracks[i]),
           ),
-          onTap: () => onTapSuggestion(text),
-        );
-      },
+      ],
+    );
+  }
+}
+
+class _ActiveEmptySearchView extends StatelessWidget {
+  const _ActiveEmptySearchView({
+    required this.history,
+    required this.onTapQuery,
+    required this.onRemoveHistory,
+    required this.onClearHistory,
+  });
+
+  final List<String> history;
+  final ValueChanged<String> onTapQuery;
+  final ValueChanged<String> onRemoveHistory;
+  final VoidCallback onClearHistory;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    if (history.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Play what you love',
+                textAlign: TextAlign.center,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Search for artists, songs, albums, and playlists.',
+                textAlign: TextAlign.center,
+                style: textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Recent searches',
+              style:
+                  textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            TextButton(
+              onPressed: onClearHistory,
+              child: const Text(
+                'Clear',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+        for (final item in history.take(8))
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(
+              Icons.history_rounded,
+              color: AppColors.iconSubdued,
+            ),
+            title: Text(
+              item,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: IconButton(
+              onPressed: () => onRemoveHistory(item),
+              icon: const Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: AppColors.iconSubdued,
+              ),
+            ),
+            onTap: () => onTapQuery(item),
+          ),
+      ],
     );
   }
 }

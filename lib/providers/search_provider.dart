@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/data/music_source.dart';
@@ -11,7 +13,9 @@ class SearchState {
     this.filter = MusicSearchFilter.all,
     this.results = const SearchPageResult(),
     this.suggestions = const [],
+    this.livePreview = const SearchPageResult(),
     this.showSuggestions = false,
+    this.isInputActive = false,
     this.isLoading = false,
     this.isLoadingMore = false,
     this.errorMessage,
@@ -22,7 +26,9 @@ class SearchState {
   final MusicSearchFilter filter;
   final SearchPageResult results;
   final List<String> suggestions;
+  final SearchPageResult livePreview;
   final bool showSuggestions;
+  final bool isInputActive;
   final bool isLoading;
   final bool isLoadingMore;
   final String? errorMessage;
@@ -35,7 +41,9 @@ class SearchState {
     MusicSearchFilter? filter,
     SearchPageResult? results,
     List<String>? suggestions,
+    SearchPageResult? livePreview,
     bool? showSuggestions,
+    bool? isInputActive,
     bool? isLoading,
     bool? isLoadingMore,
     String? errorMessage,
@@ -47,7 +55,9 @@ class SearchState {
       filter: filter ?? this.filter,
       results: results ?? this.results,
       suggestions: suggestions ?? this.suggestions,
+      livePreview: livePreview ?? this.livePreview,
       showSuggestions: showSuggestions ?? this.showSuggestions,
+      isInputActive: isInputActive ?? this.isInputActive,
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -66,19 +76,57 @@ class SearchNotifier extends StateNotifier<SearchState> {
   int _requestToken = 0;
   int _suggestionToken = 0;
 
+  void enterSearchMode() {
+    if (state.isInputActive) return;
+    state = state.copyWith(isInputActive: true);
+  }
+
+  void exitSearchMode() {
+    _requestToken++;
+    _suggestionToken++;
+    state = SearchState(filter: state.filter);
+  }
+
   Future<void> fetchSuggestions(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _suggestionToken++;
-      state = state.copyWith(suggestions: const [], showSuggestions: false);
+      state = state.copyWith(
+        query: '',
+        suggestions: const [],
+        livePreview: const SearchPageResult(),
+        showSuggestions: false,
+      );
       return;
     }
 
     final token = ++_suggestionToken;
-    state = state.copyWith(showSuggestions: true);
-    final list = await _source.getSuggestions(trimmed);
-    if (token != _suggestionToken) return;
-    state = state.copyWith(suggestions: list);
+    state = state.copyWith(
+      query: trimmed,
+      isInputActive: true,
+      showSuggestions: true,
+    );
+
+    unawaited(
+      _source
+          .getSuggestions(trimmed)
+          .catchError((_) => const <String>[])
+          .then((suggestions) {
+        if (token == _suggestionToken) {
+          state = state.copyWith(suggestions: suggestions);
+        }
+      }),
+    );
+    unawaited(
+      _source
+          .searchPaged(trimmed, filter: MusicSearchFilter.all)
+          .catchError((_) => const SearchPageResult())
+          .then((preview) {
+        if (token == _suggestionToken) {
+          state = state.copyWith(livePreview: preview);
+        }
+      }),
+    );
   }
 
   Future<void> search(
@@ -99,6 +147,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
     state = state.copyWith(
       query: trimmed,
       filter: activeFilter,
+      isInputActive: true,
       isLoading: true,
       isLoadingMore: false,
       showSuggestions: false,
@@ -175,10 +224,14 @@ class SearchNotifier extends StateNotifier<SearchState> {
 
   Future<void> retry() => search(state.query, recordHistory: false);
 
+  /// Clears current query & results while keeping the search input focused.
   void clear() {
     _requestToken++;
     _suggestionToken++;
-    state = SearchState(filter: state.filter);
+    state = SearchState(
+      filter: state.filter,
+      isInputActive: state.isInputActive,
+    );
   }
 }
 
