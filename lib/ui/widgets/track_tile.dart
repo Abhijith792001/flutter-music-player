@@ -1,12 +1,14 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/models/track.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
 import 'package:spotify_app/ui/widgets/heart_button.dart';
 import 'package:spotify_app/ui/widgets/press_scale.dart';
 
 /// Spotify-styled track row with 4px rounded artwork, title, artist, heart, and menu.
-class TrackTile extends StatelessWidget {
+class TrackTile extends ConsumerWidget {
   const TrackTile({
     super.key,
     required this.track,
@@ -25,8 +27,10 @@ class TrackTile extends StatelessWidget {
   final bool isLoading;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final textTheme = Theme.of(context).textTheme;
+    final isDownloaded = ref.watch(isTrackDownloadedProvider(track.id));
+    final downloadProgress = ref.watch(trackDownloadProgressProvider(track.id));
     final subtitle = track.formattedDuration.isNotEmpty
         ? '${track.artist} • ${track.formattedDuration}'
         : track.artist;
@@ -75,13 +79,42 @@ class TrackTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: AppColors.textSecondary,
-                      ),
+                    Row(
+                      children: [
+                        if (downloadProgress != null) ...[
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              value: downloadProgress,
+                              strokeWidth: 1.8,
+                              color: AppColors.accentGreen,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ] else if (isDownloaded) ...[
+                          const Icon(
+                            Icons.download_done_rounded,
+                            size: 14,
+                            color: AppColors.accentGreen,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Expanded(
+                          child: Text(
+                            downloadProgress != null
+                                ? 'Downloading ${(downloadProgress * 100).round()}% • ${track.artist}'
+                                : subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: downloadProgress != null
+                                  ? AppColors.accentGreen
+                                  : AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

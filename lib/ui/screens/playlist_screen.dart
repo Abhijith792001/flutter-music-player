@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/data/music_source.dart';
 import 'package:spotify_app/models/local_playlist.dart';
 import 'package:spotify_app/models/track.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
 import 'package:spotify_app/providers/music_source_provider.dart';
@@ -272,6 +273,46 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> {
                                 Icons.favorite_border_rounded,
                                 color: AppColors.iconSubdued,
                               ),
+                            ),
+                          if (tracks.isNotEmpty)
+                            Builder(
+                              builder: (context) {
+                                final downloads = ref.watch(downloadsProvider);
+                                final allSaved = tracks
+                                    .every((t) => downloads.isDownloaded(t.id));
+                                return IconButton(
+                                  tooltip: allSaved
+                                      ? 'All songs downloaded'
+                                      : 'Download playlist',
+                                  onPressed: allSaved
+                                      ? null
+                                      : () async {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Downloading "$title"...',
+                                              ),
+                                              backgroundColor:
+                                                  AppColors.elevated,
+                                              behavior:
+                                                  SnackBarBehavior.floating,
+                                            ),
+                                          );
+                                          await ref
+                                              .read(downloadsProvider.notifier)
+                                              .downloadTracks(tracks);
+                                        },
+                                  icon: Icon(
+                                    allSaved
+                                        ? Icons.download_done_rounded
+                                        : Icons.download_for_offline_outlined,
+                                    color: allSaved
+                                        ? AppColors.accentGreen
+                                        : AppColors.iconSubdued,
+                                  ),
+                                );
+                              },
                             ),
                           const Spacer(),
                           if (tracks.isNotEmpty) ...[

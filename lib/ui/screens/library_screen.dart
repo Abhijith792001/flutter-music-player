@@ -2,8 +2,10 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/models/local_playlist.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
+import 'package:spotify_app/ui/screens/downloads_screen.dart';
 import 'package:spotify_app/ui/screens/liked_songs_screen.dart';
 import 'package:spotify_app/ui/screens/playlist_screen.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
@@ -11,7 +13,7 @@ import 'package:spotify_app/ui/widgets/playlist_sheets.dart';
 import 'package:spotify_app/ui/widgets/press_scale.dart';
 import 'package:spotify_app/ui/widgets/profile_avatar.dart';
 
-enum _LibraryFilter { all, playlists }
+enum _LibraryFilter { all, playlists, downloads }
 
 enum _LibrarySort { recents, alphabetical }
 
@@ -107,6 +109,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final likedCount = ref.watch(likedSongsProvider).length;
+    final downloadsState = ref.watch(downloadsProvider);
+    final downloadsCount = downloadsState.entries.length;
     final rawPlaylists = ref.watch(playlistsProvider);
     final playlists = List<LocalPlaylist>.of(rawPlaylists);
     if (_sort == _LibrarySort.alphabetical) {
@@ -118,6 +122,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final textTheme = Theme.of(context).textTheme;
     final likedCountText =
         'Playlist • $likedCount ${likedCount == 1 ? 'song' : 'songs'}';
+    final activeDlCount = downloadsState.activeDownloads.length;
+    final downloadsSubtitle = activeDlCount > 0
+        ? 'Downloading $activeDlCount • $downloadsCount saved'
+        : downloadsCount == 0
+            ? 'Offline • 0 songs'
+            : 'Offline • $downloadsCount ${downloadsCount == 1 ? 'song' : 'songs'} • ${downloadsState.formattedTotalSize}';
 
     return SafeArea(
       bottom: false,
@@ -160,6 +170,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   selected: _filter == _LibraryFilter.playlists,
                   onTap: () =>
                       setState(() => _filter = _LibraryFilter.playlists),
+                ),
+                const SizedBox(width: 8),
+                _FilterChip(
+                  label: 'Downloads',
+                  selected: _filter == _LibraryFilter.downloads,
+                  onTap: () =>
+                      setState(() => _filter = _LibraryFilter.downloads),
                 ),
               ],
             ),
@@ -213,8 +230,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
           Expanded(
             child: _isGrid
-                ? _buildGrid(context, likedCountText, playlists)
-                : _buildList(context, likedCountText, playlists),
+                ? _buildGrid(
+                    context,
+                    likedCountText,
+                    downloadsSubtitle,
+                    playlists,
+                  )
+                : _buildList(
+                    context,
+                    likedCountText,
+                    downloadsSubtitle,
+                    playlists,
+                  ),
           ),
         ],
       ),
@@ -224,34 +251,51 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget _buildList(
     BuildContext context,
     String likedCountText,
+    String downloadsSubtitle,
     List<LocalPlaylist> playlists,
   ) {
     final showLiked = _filter == _LibraryFilter.all;
-    final total = playlists.length + (showLiked ? 1 : 0);
+    final showDownloads =
+        _filter == _LibraryFilter.all || _filter == _LibraryFilter.downloads;
+    final visiblePlaylists = _filter == _LibraryFilter.downloads
+        ? const <LocalPlaylist>[]
+        : playlists;
+
+    final items = <Widget>[
+      if (showLiked) _LikedSongsListTile(subtitle: likedCountText),
+      if (showDownloads) _DownloadsListTile(subtitle: downloadsSubtitle),
+      for (final pl in visiblePlaylists) _PlaylistListTile(playlist: pl),
+      if (_filter != _LibraryFilter.downloads)
+        _AddPlaylistTile(onTap: _openCreateOrImportSheet),
+    ];
 
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 92),
-      itemCount: total + 1,
-      itemBuilder: (context, index) {
-        if (showLiked && index == 0) {
-          return _LikedSongsListTile(subtitle: likedCountText);
-        }
-        final plIdx = showLiked ? index - 1 : index;
-        if (plIdx < playlists.length) {
-          return _PlaylistListTile(playlist: playlists[plIdx]);
-        }
-        return _AddPlaylistTile(onTap: _openCreateOrImportSheet);
-      },
+      itemCount: items.length,
+      itemBuilder: (_, index) => items[index],
     );
   }
 
   Widget _buildGrid(
     BuildContext context,
     String likedCountText,
+    String downloadsSubtitle,
     List<LocalPlaylist> playlists,
   ) {
     final showLiked = _filter == _LibraryFilter.all;
-    final total = playlists.length + (showLiked ? 1 : 0);
+    final showDownloads =
+        _filter == _LibraryFilter.all || _filter == _LibraryFilter.downloads;
+    final visiblePlaylists = _filter == _LibraryFilter.downloads
+        ? const <LocalPlaylist>[]
+        : playlists;
+
+    final items = <Widget>[
+      if (showLiked) _LikedSongsGridTile(subtitle: likedCountText),
+      if (showDownloads) _DownloadsGridTile(subtitle: downloadsSubtitle),
+      for (final pl in visiblePlaylists) _PlaylistGridTile(playlist: pl),
+      if (_filter != _LibraryFilter.downloads)
+        _AddPlaylistGridTile(onTap: _openCreateOrImportSheet),
+    ];
 
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 92),
@@ -261,17 +305,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         crossAxisSpacing: 14,
         childAspectRatio: 0.78,
       ),
-      itemCount: total + 1,
-      itemBuilder: (context, index) {
-        if (showLiked && index == 0) {
-          return _LikedSongsGridTile(subtitle: likedCountText);
-        }
-        final plIdx = showLiked ? index - 1 : index;
-        if (plIdx < playlists.length) {
-          return _PlaylistGridTile(playlist: playlists[plIdx]);
-        }
-        return _AddPlaylistGridTile(onTap: _openCreateOrImportSheet);
-      },
+      itemCount: items.length,
+      itemBuilder: (_, index) => items[index],
     );
   }
 }
@@ -648,6 +683,144 @@ class _AddPlaylistGridTile extends StatelessWidget {
                 ),
           ),
           const Text('', style: TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+  }
+}
+
+class _DownloadsListTile extends StatelessWidget {
+  const _DownloadsListTile({required this.subtitle});
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return PressScale(
+      scaleFactor: 0.985,
+      child: InkWell(
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFF1DB954),
+                      Color(0xFF116939),
+                    ],
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  Icons.download_done_rounded,
+                  color: AppColors.black,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Downloads',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.offline_pin_rounded,
+                          size: 13,
+                          color: AppColors.accentGreen,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DownloadsGridTile extends StatelessWidget {
+  const _DownloadsGridTile({required this.subtitle});
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressScale(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
+        );
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFF1DB954),
+                    Color(0xFF116939),
+                  ],
+                ),
+              ),
+              child: const Icon(
+                Icons.download_done_rounded,
+                color: AppColors.black,
+                size: 48,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Downloads',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
       ),
     );

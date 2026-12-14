@@ -1,6 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive_ce.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:spotify_app/data/downloads_repository.dart';
+import 'package:spotify_app/data/listening_stats_repository.dart';
 import 'package:spotify_app/data/session_repository.dart';
 import 'package:spotify_app/models/local_playlist.dart';
 import 'package:spotify_app/models/track.dart';
@@ -100,5 +105,89 @@ void main() {
     final updated = container.read(profileProvider);
     expect(updated.displayName, 'Abhi');
     expect(updated.planLabel, 'Platinum Customer');
+  });
+
+  test('DownloadsRepository tracks offline files and removes them cleanly',
+      () async {
+    final tempDir = await Directory.systemTemp.createTemp('spotify_dl_test_');
+    Hive.init(tempDir.path);
+    await DownloadsRepository.openBox();
+    addTearDown(() async {
+      await Hive.close();
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final repo = DownloadsRepository(directoryOverride: tempDir);
+    const track = Track(
+      id: 'dl1',
+      title: 'Offline Song',
+      artist: 'Test Artist',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 3),
+      trackUrl: 'https://www.youtube.com/watch?v=dl1',
+    );
+
+    final audioFile = File('${tempDir.path}${Platform.pathSeparator}dl1.m4a');
+    await audioFile.writeAsBytes(const [1, 2, 3, 4, 5]);
+    await repo.saveDownload(
+      track: track,
+      localPath: audioFile.path,
+      fileSizeBytes: 5,
+    );
+
+    expect(repo.isDownloaded('dl1'), isTrue);
+    expect(repo.getLocalFilePath('dl1'), audioFile.path);
+    expect(repo.totalSizeBytes(), 5);
+
+    await repo.remove('dl1');
+    expect(repo.isDownloaded('dl1'), isFalse);
+    expect(await audioFile.exists(), isFalse);
+  });
+
+  test('ListeningStatsRepository aggregates plays, time, and top rankings',
+      () async {
+    final tempDir = await Directory.systemTemp.createTemp('spotify_stats_test_');
+    Hive.init(tempDir.path);
+    await ListeningStatsRepository.openBox();
+    addTearDown(() async {
+      await Hive.close();
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final repo = ListeningStatsRepository();
+    const trackA = Track(
+      id: 's1',
+      title: 'Song A',
+      artist: 'Artist One',
+      thumbnailUrl: 'https://example.com/a.jpg',
+      duration: Duration(minutes: 3),
+      trackUrl: 'https://www.youtube.com/watch?v=s1',
+    );
+    const trackB = Track(
+      id: 's2',
+      title: 'Song B',
+      artist: 'Artist Two',
+      thumbnailUrl: '',
+      duration: Duration(minutes: 4),
+      trackUrl: 'https://www.youtube.com/watch?v=s2',
+    );
+
+    await repo.recordPlay(trackA);
+    await repo.recordPlay(trackA);
+    await repo.recordPlay(trackB);
+    await repo.addListenTime(trackA, 90000);
+    await repo.addListenTime(trackB, 30000);
+
+    final snap = repo.loadSnapshot();
+    expect(snap.totalPlays, 3);
+    expect(snap.totalListenMs, 120000);
+    expect(snap.uniqueArtistsCount, 2);
+    expect(snap.topTracks.first.track.id, 's1');
+    expect(snap.topTracks.first.playCount, 2);
+    expect(snap.topArtists.first.artistName, 'Artist One');
   });
 }

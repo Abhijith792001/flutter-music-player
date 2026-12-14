@@ -7,12 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:spotify_app/data/app_audio_handler.dart';
+import 'package:spotify_app/data/downloads_repository.dart';
 import 'package:spotify_app/data/music_source.dart';
 import 'package:spotify_app/data/session_repository.dart';
 import 'package:spotify_app/models/track.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
 import 'package:spotify_app/providers/music_source_provider.dart';
+import 'package:spotify_app/providers/stats_provider.dart';
 
 @immutable
 class AppPlayerState {
@@ -28,6 +31,8 @@ class AppPlayerState {
     this.sourceLabel = 'Search',
     this.dominantColor,
     this.errorMessage,
+    this.sleepTimerRemaining,
+    this.sleepTimerEndOfTrack = false,
   });
 
   final List<Track> queue;
@@ -41,6 +46,11 @@ class AppPlayerState {
   final String sourceLabel;
   final Color? dominantColor;
   final String? errorMessage;
+  final Duration? sleepTimerRemaining;
+  final bool sleepTimerEndOfTrack;
+
+  bool get hasSleepTimer =>
+      sleepTimerRemaining != null || sleepTimerEndOfTrack;
 
   Track? get currentTrack =>
       (currentIndex >= 0 && currentIndex < queue.length)
@@ -88,6 +98,9 @@ class AppPlayerState {
     bool clearDominantColor = false,
     String? errorMessage,
     bool clearError = false,
+    Duration? sleepTimerRemaining,
+    bool? sleepTimerEndOfTrack,
+    bool clearSleepTimer = false,
   }) {
     return AppPlayerState(
       queue: queue ?? this.queue,
@@ -102,6 +115,12 @@ class AppPlayerState {
       dominantColor:
           clearDominantColor ? null : (dominantColor ?? this.dominantColor),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      sleepTimerRemaining: clearSleepTimer
+          ? null
+          : (sleepTimerRemaining ?? this.sleepTimerRemaining),
+      sleepTimerEndOfTrack: clearSleepTimer
+          ? false
+          : (sleepTimerEndOfTrack ?? this.sleepTimerEndOfTrack),
     );
   }
 }
@@ -125,8 +144,12 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     this._source,
     this._sessionRepo,
     this._handler, {
+    DownloadsRepository? downloadsRepo,
     void Function(Track track)? onTrackPlayed,
-  })  : _onTrackPlayed = onTrackPlayed,
+    void Function(Track track, int deltaMs)? onListenProgress,
+  })  : _downloadsRepo = downloadsRepo,
+        _onTrackPlayed = onTrackPlayed,
+        _onListenProgress = onListenProgress,
         super(const AppPlayerState()) {
     _handler.onPlayRequested = _resumeOrPlay;
     _handler.onPauseRequested = _pauseOnly;
@@ -143,7 +166,9 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   final MusicSource _source;
   final SessionRepository _sessionRepo;
   final AppAudioHandler _handler;
+  final DownloadsRepository? _downloadsRepo;
   final void Function(Track track)? _onTrackPlayed;
+  final void Function(Track track, int deltaMs)? _onListenProgress;
   AudioPlayer get _player => _handler.player;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final Map<String, Color> _colorCache = {};
@@ -157,6 +182,11 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   bool _isTransitioning = false;
   bool _needsInitialLoad = false;
   DateTime _lastPositionPersist = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _sleepTimer;
+  int _sleepTimerGeneration = 0;
+  Duration _lastListenPosition = Duration.zero;
+  int _pendingListenMs = 0;
+  Track? _pendingListenTrack;
 
   void _restoreSession() {
     final saved = _sessionRepo.load();
@@ -191,6 +221,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       _player.playingStream.listen((playing) {
         state = state.copyWith(isPlaying: playing);
         if (!playing && !_needsInitialLoad && state.currentTrack != null) {
+          _flushListenProgress();
           unawaited(_sessionRepo.savePosition(state.position));
         }
       }),
@@ -213,9 +244,27 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       _player.positionStream.listen((pos) {
         if (_needsInitialLoad) return;
         state = state.copyWith(position: pos);
+        final currentTrack = state.currentTrack;
+        if (_player.playing && currentTrack != null) {
+          if (_pendingListenTrack?.id != currentTrack.id) {
+            _flushListenProgress();
+            _pendingListenTrack = currentTrack;
+            _lastListenPosition = pos;
+          } else {
+            final deltaMs =
+                pos.inMilliseconds - _lastListenPosition.inMilliseconds;
+            _lastListenPosition = pos;
+            if (deltaMs > 0 && deltaMs <= 5000) {
+              _pendingListenMs += deltaMs;
+              if (_pendingListenMs >= 10000) {
+                _flushListenProgress();
+              }
+            }
+          }
+        }
         final now = DateTime.now();
         if (now.difference(_lastPositionPersist) >= const Duration(seconds: 5) &&
-            state.currentTrack != null) {
+            currentTrack != null) {
           _lastPositionPersist = now;
           unawaited(_sessionRepo.savePosition(pos));
         }
@@ -234,6 +283,16 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   Future<void> _handleTrackCompleted() async {
     final track = state.currentTrack;
     if (track == null) return;
+    _flushListenProgress();
+
+    if (state.sleepTimerEndOfTrack) {
+      cancelSleepTimer();
+      await _player.pause();
+      await _player.seek(Duration.zero);
+      state = state.copyWith(position: Duration.zero);
+      unawaited(_sessionRepo.savePosition(Duration.zero));
+      return;
+    }
 
     if (state.repeatMode == PlayerRepeatMode.one) {
       await _player.seek(Duration.zero);
@@ -344,10 +403,13 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     Duration initialPosition = Duration.zero,
   }) async {
     if (index < 0 || index >= state.queue.length) return;
+    _flushListenProgress();
     final track = state.queue[index];
     final token = ++_playRequestToken;
     _needsInitialLoad = false;
     _isTransitioning = true;
+    _pendingListenTrack = track;
+    _lastListenPosition = initialPosition;
 
     state = state.copyWith(
       currentIndex: index,
@@ -412,6 +474,24 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     int token, {
     Duration initialPosition = Duration.zero,
   }) async {
+    final localPath = _downloadsRepo?.getLocalFilePath(track.id);
+    if (localPath != null) {
+      try {
+        await _player.setAudioSource(
+          AudioSource.file(localPath),
+          initialPosition:
+              initialPosition > Duration.zero ? initialPosition : Duration.zero,
+        );
+        _handler.setResolving(false);
+        unawaited(_player.play());
+        return;
+      } on PlayerException catch (e) {
+        debugPrint(
+          '[PlayerNotifier] Offline file playback failed (${e.message}), falling back to stream...',
+        );
+      }
+    }
+
     final candidates = await _getOrResolveCandidates(track);
     if (token != _playRequestToken) return;
 
@@ -526,6 +606,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
 
   Future<void> _preResolveTrack(Track track) async {
     if (track.trackUrl.trim().isEmpty) return;
+    if (_downloadsRepo?.isDownloaded(track.id) ?? false) return;
     final existing = _streamCache[track.id];
     if (existing != null && existing.isFresh) return;
     if (_inFlightResolves.containsKey(track.id)) return;
@@ -753,8 +834,91 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     state = state.copyWith(clearError: true);
   }
 
+  /// Starts a countdown sleep timer that fades out and pauses playback.
+  void setSleepTimer(Duration duration) {
+    if (duration <= Duration.zero) {
+      cancelSleepTimer();
+      return;
+    }
+    _sleepTimer?.cancel();
+    _sleepTimerGeneration++;
+    final gen = _sleepTimerGeneration;
+    state = state.copyWith(
+      sleepTimerRemaining: duration,
+      sleepTimerEndOfTrack: false,
+    );
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (gen != _sleepTimerGeneration) {
+        timer.cancel();
+        return;
+      }
+      final current = state.sleepTimerRemaining;
+      if (current == null) {
+        timer.cancel();
+        return;
+      }
+      final next = current - const Duration(seconds: 1);
+      if (next <= Duration.zero) {
+        timer.cancel();
+        unawaited(_expireSleepTimer(gen));
+      } else {
+        state = state.copyWith(sleepTimerRemaining: next);
+      }
+    });
+  }
+
+  /// Pauses playback automatically when the current track finishes.
+  void setSleepTimerEndOfTrack() {
+    _sleepTimer?.cancel();
+    _sleepTimerGeneration++;
+    state = state.copyWith(clearSleepTimer: true).copyWith(
+          sleepTimerEndOfTrack: true,
+        );
+  }
+
+  /// Cancels any active sleep timer and restores full player volume.
+  void cancelSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepTimerGeneration++;
+    state = state.copyWith(clearSleepTimer: true);
+    unawaited(_player.setVolume(1.0));
+  }
+
+  Future<void> _expireSleepTimer(int generation) async {
+    state = state.copyWith(clearSleepTimer: true);
+    try {
+      if (_player.playing) {
+        const steps = 8;
+        for (var i = steps - 1; i >= 0; i--) {
+          if (generation != _sleepTimerGeneration) {
+            await _player.setVolume(1.0);
+            return;
+          }
+          await _player.setVolume(i / steps);
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+        }
+        await _pauseOnly();
+      }
+    } finally {
+      await _player.setVolume(1.0);
+    }
+  }
+
+  void _flushListenProgress() {
+    final track = _pendingListenTrack;
+    final deltaMs = _pendingListenMs;
+    _pendingListenMs = 0;
+    if (track != null && deltaMs > 0) {
+      _onListenProgress?.call(track, deltaMs);
+    }
+  }
+
   @override
   void dispose() {
+    _sleepTimer?.cancel();
+    _flushListenProgress();
     for (final sub in _subscriptions) {
       sub.cancel();
     }
@@ -768,8 +932,13 @@ final playerProvider =
     ref.watch(musicSourceProvider),
     ref.watch(sessionRepositoryProvider),
     ref.watch(audioHandlerProvider),
+    downloadsRepo: ref.watch(downloadsRepositoryProvider),
     onTrackPlayed: (track) {
       ref.read(recentsProvider.notifier).recordPlay(track);
+      ref.read(listeningStatsProvider.notifier).recordPlay(track);
+    },
+    onListenProgress: (track, deltaMs) {
+      ref.read(listeningStatsProvider.notifier).addListenTime(track, deltaMs);
     },
   );
 });

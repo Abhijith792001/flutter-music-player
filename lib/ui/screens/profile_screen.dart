@@ -1,9 +1,15 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/config.dart';
+import 'package:spotify_app/data/listening_stats_repository.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
+import 'package:spotify_app/providers/player_provider.dart';
 import 'package:spotify_app/providers/profile_provider.dart';
+import 'package:spotify_app/providers/stats_provider.dart';
+import 'package:spotify_app/ui/screens/downloads_screen.dart';
 import 'package:spotify_app/ui/screens/liked_songs_screen.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
 import 'package:spotify_app/ui/widgets/mini_player.dart';
@@ -88,6 +94,8 @@ class ProfileScreen extends ConsumerWidget {
     final playlistsCount = ref.watch(playlistsProvider).length;
     final recentsCount = ref.watch(recentsProvider).length;
     final historyCount = ref.watch(searchHistoryProvider).length;
+    final downloads = ref.watch(downloadsProvider);
+    final stats = ref.watch(listeningStatsProvider);
 
     final headerTint =
         Color.lerp(AppColors.accentGreen, AppColors.background, 0.6) ??
@@ -226,6 +234,9 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
               SliverToBoxAdapter(
+                child: _SoundCapsuleSection(stats: stats),
+              ),
+              SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Text(
@@ -259,6 +270,55 @@ class ProfileScreen extends ConsumerWidget {
                       'Streaming highest available bitrate',
                       style: TextStyle(color: AppColors.textSecondary),
                     ),
+                  ),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.download_done_rounded,
+                      color: AppColors.accentGreen,
+                    ),
+                    title: const Text('Offline downloads'),
+                    subtitle: Text(
+                      '${downloads.entries.length} ${downloads.entries.length == 1 ? 'song' : 'songs'} • ${downloads.formattedTotalSize}',
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                    trailing: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.iconSubdued,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const DownloadsScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.bar_chart_rounded,
+                      color: AppColors.textPrimary,
+                    ),
+                    title: const Text('Clear listening stats'),
+                    subtitle: Text(
+                      '${stats.totalPlays} recorded ${stats.totalPlays == 1 ? 'play' : 'plays'}',
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                    onTap: stats.totalPlays == 0
+                        ? null
+                        : () async {
+                            await ref
+                                .read(listeningStatsProvider.notifier)
+                                .clear();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Listening stats cleared'),
+                                  backgroundColor: AppColors.elevated,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
                   ),
                   ListTile(
                     leading: const Icon(
@@ -348,6 +408,325 @@ class ProfileScreen extends ConsumerWidget {
             child: SafeArea(top: false, child: MiniPlayer()),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SoundCapsuleSection extends ConsumerWidget {
+  const _SoundCapsuleSection({required this.stats});
+
+  final ListeningStatsSnapshot stats;
+
+  String _formatListenTime(Duration d) {
+    final totalMinutes = d.inMinutes;
+    if (totalMinutes < 1) {
+      final secs = d.inSeconds;
+      return '${secs}s';
+    }
+    final hours = totalMinutes ~/ 60;
+    final mins = totalMinutes % 60;
+    if (hours > 0) {
+      return '${hours}h ${mins}m';
+    }
+    return '${mins}m';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.accentGreen.withValues(alpha: 0.16),
+              AppColors.surface,
+              AppColors.elevated,
+            ],
+          ),
+          border: Border.all(
+            color: AppColors.accentGreen.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.auto_graph_rounded,
+                  color: AppColors.accentGreen,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Your Sound Capsule',
+                  style: textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (stats.totalPlays == 0)
+              Text(
+                'Start listening to tracks to unlock your top songs, top artists, and total listening time.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+              )
+            else ...[
+              Row(
+                children: [
+                  _CapsuleMetric(
+                    value: _formatListenTime(stats.totalListenDuration),
+                    label: 'Time listened',
+                  ),
+                  const SizedBox(width: 8),
+                  _CapsuleMetric(
+                    value: '${stats.totalPlays}',
+                    label: 'Total plays',
+                  ),
+                  const SizedBox(width: 8),
+                  _CapsuleMetric(
+                    value: '${stats.uniqueArtistsCount}',
+                    label: 'Artists',
+                  ),
+                ],
+              ),
+              if (stats.topArtists.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'Top Artist',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.background.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipOval(
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: stats.topArtists.first.thumbnailUrl.isNotEmpty
+                              ? CachedNetworkImage(
+                                  imageUrl: stats.topArtists.first.thumbnailUrl,
+                                  fit: BoxFit.cover,
+                                )
+                              : Container(
+                                  color: AppColors.elevated,
+                                  child: const Icon(
+                                    Icons.person_rounded,
+                                    color: AppColors.accentGreen,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              stats.topArtists.first.artistName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '${stats.topArtists.first.playCount} ${stats.topArtists.first.playCount == 1 ? 'play' : 'plays'}',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: AppColors.accentGreen,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.accentGreen,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          '#1',
+                          style: TextStyle(
+                            color: AppColors.black,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (stats.topTracks.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'Top Songs',
+                  style: textTheme.labelMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (var i = 0; i < stats.topTracks.length; i++)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      final tracks = stats.topTracks
+                          .map((s) => s.track)
+                          .toList(growable: false);
+                      ref.read(playerProvider.notifier).playFromList(
+                            tracks,
+                            i,
+                            sourceLabel: 'Sound Capsule',
+                          );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 22,
+                            child: Text(
+                              '${i + 1}',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: i == 0
+                                    ? AppColors.accentGreen
+                                    : AppColors.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: SizedBox(
+                              width: 38,
+                              height: 38,
+                              child: stats.topTracks[i].track.thumbnailUrl
+                                      .isNotEmpty
+                                  ? CachedNetworkImage(
+                                      imageUrl:
+                                          stats.topTracks[i].track.thumbnailUrl,
+                                      fit: BoxFit.cover,
+                                    )
+                                  : Container(
+                                      color: AppColors.elevated,
+                                      child: const Icon(
+                                        Icons.music_note_rounded,
+                                        size: 18,
+                                        color: AppColors.iconSubdued,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  stats.topTracks[i].track.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  stats.topTracks[i].track.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${stats.topTracks[i].playCount}x',
+                            style: textTheme.bodySmall?.copyWith(
+                              color: AppColors.accentGreen,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CapsuleMetric extends StatelessWidget {
+  const _CapsuleMetric({
+    required this.value,
+    required this.label,
+  });
+
+  final String value;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: AppColors.background.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(
+              value,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
+            ),
+          ],
+        ),
       ),
     );
   }

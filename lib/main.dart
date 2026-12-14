@@ -7,7 +7,9 @@ import 'package:newpipeextractor_dart/newpipeextractor_dart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spotify_app/config.dart';
 import 'package:spotify_app/data/app_audio_handler.dart';
+import 'package:spotify_app/data/downloads_repository.dart';
 import 'package:spotify_app/data/liked_songs_repository.dart';
+import 'package:spotify_app/data/listening_stats_repository.dart';
 import 'package:spotify_app/data/playlists_repository.dart';
 import 'package:spotify_app/data/recents_repository.dart';
 import 'package:spotify_app/data/search_history_repository.dart';
@@ -28,6 +30,8 @@ Future<void> main() async {
     PlaylistsRepository.openBox(),
     RecentsRepository.openBox(),
     SearchHistoryRepository.openBox(),
+    DownloadsRepository.openBox(),
+    ListeningStatsRepository.openBox(),
   ]);
   final prefs = await SharedPreferences.getInstance();
 

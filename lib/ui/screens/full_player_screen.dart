@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/data/session_repository.dart';
 import 'package:spotify_app/models/track.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
 import 'package:spotify_app/providers/player_provider.dart';
 import 'package:spotify_app/ui/screens/queue_screen.dart';
@@ -61,8 +62,164 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     return '$minutes:$ss';
   }
 
+  void _showSleepTimerSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) {
+        return Consumer(
+          builder: (context, sheetRef, _) {
+            final ps = sheetRef.watch(playerProvider);
+            final notifier = sheetRef.read(playerProvider.notifier);
+            const durations = [
+              (Duration(minutes: 5), '5 minutes'),
+              (Duration(minutes: 10), '10 minutes'),
+              (Duration(minutes: 15), '15 minutes'),
+              (Duration(minutes: 30), '30 minutes'),
+              (Duration(minutes: 45), '45 minutes'),
+              (Duration(hours: 1), '1 hour'),
+            ];
+
+            return SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.iconSubdued.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.bedtime_rounded,
+                          color: AppColors.accentGreen,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          'Sleep timer',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        if (ps.hasSleepTimer)
+                          Text(
+                            ps.sleepTimerEndOfTrack
+                                ? 'End of track'
+                                : _formatTime(ps.sleepTimerRemaining!),
+                            style: const TextStyle(
+                              color: AppColors.accentGreen,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  for (final (dur, label) in durations)
+                    ListTile(
+                      title: Text(label),
+                      onTap: () {
+                        notifier.setSleepTimer(dur);
+                        Navigator.pop(sheetContext);
+                      },
+                    ),
+                  ListTile(
+                    title: const Text('End of track'),
+                    trailing: ps.sleepTimerEndOfTrack
+                        ? const Icon(
+                            Icons.check_rounded,
+                            color: AppColors.accentGreen,
+                          )
+                        : null,
+                    onTap: () {
+                      notifier.setSleepTimerEndOfTrack();
+                      Navigator.pop(sheetContext);
+                    },
+                  ),
+                  if (ps.hasSleepTimer)
+                    ListTile(
+                      leading: const Icon(
+                        Icons.timer_off_outlined,
+                        color: AppColors.error,
+                      ),
+                      title: const Text(
+                        'Turn off timer',
+                        style: TextStyle(color: AppColors.error),
+                      ),
+                      onTap: () {
+                        notifier.cancelSleepTimer();
+                        Navigator.pop(sheetContext);
+                      },
+                    ),
+                  const SizedBox(height: 8),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _handleDownloadToggle(Track track, bool isDownloaded) async {
+    final notifier = ref.read(downloadsProvider.notifier);
+    if (isDownloaded) {
+      await notifier.removeDownload(track.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Removed from Downloads'),
+            backgroundColor: AppColors.elevated,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Downloading "${track.title}"...'),
+          backgroundColor: AppColors.elevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+    final ok = await notifier.downloadTrack(track);
+    if (mounted) {
+      final msg = ok
+          ? 'Saved "${track.title}" for offline'
+          : (ref.read(downloadsProvider).errorMessage ??
+              'Could not download "${track.title}"');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: AppColors.elevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   void _openOptionsSheet(Track track) {
     final isLiked = ref.read(isTrackLikedProvider(track.id));
+    final isDownloaded = ref.read(isTrackDownloadedProvider(track.id));
+    final isDownloading =
+        ref.read(trackDownloadProgressProvider(track.id)) != null;
+    final playerState = ref.read(playerProvider);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -132,6 +289,52 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   showAddToPlaylistSheet(context, ref, track);
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  isDownloaded
+                      ? Icons.download_done_rounded
+                      : Icons.download_for_offline_outlined,
+                  color: isDownloaded
+                      ? AppColors.accentGreen
+                      : AppColors.textPrimary,
+                ),
+                title: Text(
+                  isDownloading
+                      ? 'Downloading...'
+                      : isDownloaded
+                          ? 'Remove download'
+                          : 'Download for offline',
+                ),
+                onTap: isDownloading
+                    ? null
+                    : () {
+                        Navigator.pop(sheetContext);
+                        _handleDownloadToggle(track, isDownloaded);
+                      },
+              ),
+              ListTile(
+                leading: Icon(
+                  playerState.hasSleepTimer
+                      ? Icons.bedtime_rounded
+                      : Icons.bedtime_outlined,
+                  color: playerState.hasSleepTimer
+                      ? AppColors.accentGreen
+                      : AppColors.textPrimary,
+                ),
+                title: const Text('Sleep timer'),
+                subtitle: playerState.hasSleepTimer
+                    ? Text(
+                        playerState.sleepTimerEndOfTrack
+                            ? 'Stops at end of track'
+                            : 'Stops in ${_formatTime(playerState.sleepTimerRemaining!)}',
+                        style: const TextStyle(color: AppColors.accentGreen),
+                      )
+                    : null,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _showSleepTimerSheet();
                 },
               ),
               ListTile(
@@ -334,22 +537,125 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     _ControlsRow(playerState: playerState),
                     const SizedBox(height: 18),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        IconButton(
-                          tooltip: 'Queue',
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const QueueScreen(),
-                              ),
-                            );
-                          },
-                          icon: const Icon(
-                            Icons.queue_music_rounded,
-                            color: AppColors.textPrimary,
-                            size: 24,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: _showSleepTimerSheet,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  playerState.hasSleepTimer
+                                      ? Icons.bedtime_rounded
+                                      : Icons.bedtime_outlined,
+                                  color: playerState.hasSleepTimer
+                                      ? AppColors.accentGreen
+                                      : AppColors.textPrimary,
+                                  size: 22,
+                                ),
+                                if (playerState.hasSleepTimer) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    playerState.sleepTimerEndOfTrack
+                                        ? 'End of track'
+                                        : _formatTime(
+                                            playerState.sleepTimerRemaining!,
+                                          ),
+                                    style: const TextStyle(
+                                      color: AppColors.accentGreen,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Builder(
+                              builder: (context) {
+                                final isDownloaded = ref.watch(
+                                  isTrackDownloadedProvider(track.id),
+                                );
+                                final dlProgress = ref.watch(
+                                  trackDownloadProgressProvider(track.id),
+                                );
+                                if (dlProgress != null) {
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            value: dlProgress,
+                                            strokeWidth: 2,
+                                            color: AppColors.accentGreen,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '${(dlProgress * 100).round()}%',
+                                          style: const TextStyle(
+                                            color: AppColors.accentGreen,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }
+                                return IconButton(
+                                  tooltip: isDownloaded
+                                      ? 'Downloaded for offline'
+                                      : 'Download for offline',
+                                  onPressed: () =>
+                                      _handleDownloadToggle(track, isDownloaded),
+                                  icon: Icon(
+                                    isDownloaded
+                                        ? Icons.download_done_rounded
+                                        : Icons.download_for_offline_outlined,
+                                    color: isDownloaded
+                                        ? AppColors.accentGreen
+                                        : AppColors.textPrimary,
+                                    size: 22,
+                                  ),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              tooltip: 'Queue',
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const QueueScreen(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.queue_music_rounded,
+                                color: AppColors.textPrimary,
+                                size: 24,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),

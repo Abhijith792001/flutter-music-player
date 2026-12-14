@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:spotify_app/data/music_source.dart';
 import 'package:spotify_app/models/local_playlist.dart';
 import 'package:spotify_app/models/track.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
@@ -399,6 +400,8 @@ Future<void> showTrackOptionsSheet(
   String? localPlaylistId,
 }) async {
   final isLiked = ref.read(isTrackLikedProvider(track.id));
+  final isDownloaded = ref.read(isTrackDownloadedProvider(track.id));
+  final isDownloading = ref.read(trackDownloadProgressProvider(track.id)) != null;
   await showModalBottomSheet<void>(
     context: context,
     backgroundColor: AppColors.surface,
@@ -458,6 +461,65 @@ Future<void> showTrackOptionsSheet(
                 Navigator.pop(sheetContext);
                 ref.read(likedSongsProvider.notifier).toggleLike(track);
               },
+            ),
+            ListTile(
+              leading: Icon(
+                isDownloaded
+                    ? Icons.download_done_rounded
+                    : Icons.download_for_offline_outlined,
+                color: isDownloaded
+                    ? AppColors.accentGreen
+                    : AppColors.textPrimary,
+              ),
+              title: Text(
+                isDownloading
+                    ? 'Downloading...'
+                    : isDownloaded
+                        ? 'Remove download'
+                        : 'Download for offline',
+              ),
+              onTap: isDownloading
+                  ? null
+                  : () async {
+                      Navigator.pop(sheetContext);
+                      final notifier = ref.read(downloadsProvider.notifier);
+                      if (isDownloaded) {
+                        await notifier.removeDownload(track.id);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Removed from Downloads'),
+                              backgroundColor: AppColors.elevated,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      } else {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Downloading "${track.title}"...'),
+                              backgroundColor: AppColors.elevated,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                        final ok = await notifier.downloadTrack(track);
+                        if (context.mounted) {
+                          final msg = ok
+                              ? 'Saved "${track.title}" for offline'
+                              : (ref.read(downloadsProvider).errorMessage ??
+                                  'Could not download "${track.title}"');
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(msg),
+                              backgroundColor: AppColors.elevated,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      }
+                    },
             ),
             ListTile(
               leading: const Icon(

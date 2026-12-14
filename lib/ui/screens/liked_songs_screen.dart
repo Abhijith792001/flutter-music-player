@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
 import 'package:spotify_app/providers/player_provider.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
@@ -108,8 +109,46 @@ class LikedSongsScreen extends ConsumerWidget {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
                       children: [
+                        Builder(
+                          builder: (context) {
+                            final downloads = ref.watch(downloadsProvider);
+                            final allSaved = likedTracks
+                                .every((t) => downloads.isDownloaded(t.id));
+                            return IconButton(
+                              tooltip: allSaved
+                                  ? 'All liked songs downloaded'
+                                  : 'Download Liked Songs',
+                              onPressed: allSaved
+                                  ? null
+                                  : () async {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Downloading Liked Songs...',
+                                          ),
+                                          backgroundColor: AppColors.elevated,
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                      await ref
+                                          .read(downloadsProvider.notifier)
+                                          .downloadTracks(likedTracks);
+                                    },
+                              icon: Icon(
+                                allSaved
+                                    ? Icons.download_done_rounded
+                                    : Icons.download_for_offline_outlined,
+                                color: allSaved
+                                    ? AppColors.accentGreen
+                                    : AppColors.iconSubdued,
+                                size: 26,
+                              ),
+                            );
+                          },
+                        ),
+                        const Spacer(),
                         IconButton(
                           tooltip: 'Shuffle Liked Songs',
                           onPressed: () {
