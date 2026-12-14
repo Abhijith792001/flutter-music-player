@@ -77,6 +77,7 @@ void main() {
     await repo.saveModes(
       shuffleEnabled: true,
       repeatMode: PlayerRepeatMode.one,
+      autoplayEnabled: false,
     );
 
     final restored = repo.load();
@@ -85,6 +86,7 @@ void main() {
     expect(restored.sourceLabel, 'Liked Songs');
     expect(restored.shuffleEnabled, isTrue);
     expect(restored.repeatMode, PlayerRepeatMode.one);
+    expect(restored.autoplayEnabled, isFalse);
   });
 
   test('ProfileNotifier defaults to Abhijith and persists updates', () async {

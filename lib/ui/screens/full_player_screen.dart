@@ -65,6 +65,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
   void _showSleepTimerSheet() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -83,88 +85,102 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
               (Duration(hours: 1), '1 hour'),
             ];
 
-            return SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.iconSubdued.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.bedtime_rounded,
-                          color: AppColors.accentGreen,
-                          size: 22,
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+              ),
+              child: SafeArea(
+                top: false,
+                maintainBottomViewPadding: true,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(height: 10),
+                      Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: AppColors.iconSubdued.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(2),
                         ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Sleep timer',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        if (ps.hasSleepTimer)
-                          Text(
-                            ps.sleepTimerEndOfTrack
-                                ? 'End of track'
-                                : _formatTime(ps.sleepTimerRemaining!),
-                            style: const TextStyle(
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.bedtime_rounded,
                               color: AppColors.accentGreen,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Sleep timer',
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const Spacer(),
+                            if (ps.hasSleepTimer)
+                              Text(
+                                ps.sleepTimerEndOfTrack
+                                    ? 'End of track'
+                                    : _formatTime(ps.sleepTimerRemaining!),
+                                style: const TextStyle(
+                                  color: AppColors.accentGreen,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      if (ps.hasSleepTimer) ...[
+                        ListTile(
+                          leading: const Icon(
+                            Icons.timer_off_outlined,
+                            color: AppColors.error,
+                          ),
+                          title: const Text(
+                            'Turn off timer',
+                            style: TextStyle(
+                              color: AppColors.error,
                               fontWeight: FontWeight.w600,
-                              fontSize: 13,
                             ),
                           ),
+                          onTap: () {
+                            notifier.cancelSleepTimer();
+                            Navigator.pop(sheetContext);
+                          },
+                        ),
+                        const Divider(height: 1),
                       ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  for (final (dur, label) in durations)
-                    ListTile(
-                      title: Text(label),
-                      onTap: () {
-                        notifier.setSleepTimer(dur);
-                        Navigator.pop(sheetContext);
-                      },
-                    ),
-                  ListTile(
-                    title: const Text('End of track'),
-                    trailing: ps.sleepTimerEndOfTrack
-                        ? const Icon(
-                            Icons.check_rounded,
-                            color: AppColors.accentGreen,
-                          )
-                        : null,
-                    onTap: () {
-                      notifier.setSleepTimerEndOfTrack();
-                      Navigator.pop(sheetContext);
-                    },
-                  ),
-                  if (ps.hasSleepTimer)
-                    ListTile(
-                      leading: const Icon(
-                        Icons.timer_off_outlined,
-                        color: AppColors.error,
+                      for (final (dur, label) in durations)
+                        ListTile(
+                          title: Text(label),
+                          onTap: () {
+                            notifier.setSleepTimer(dur);
+                            Navigator.pop(sheetContext);
+                          },
+                        ),
+                      ListTile(
+                        title: const Text('End of track'),
+                        trailing: ps.sleepTimerEndOfTrack
+                            ? const Icon(
+                                Icons.check_rounded,
+                                color: AppColors.accentGreen,
+                              )
+                            : null,
+                        onTap: () {
+                          notifier.setSleepTimerEndOfTrack();
+                          Navigator.pop(sheetContext);
+                        },
                       ),
-                      title: const Text(
-                        'Turn off timer',
-                        style: TextStyle(color: AppColors.error),
-                      ),
-                      onTap: () {
-                        notifier.cancelSleepTimer();
-                        Navigator.pop(sheetContext);
-                      },
-                    ),
-                  const SizedBox(height: 8),
-                ],
+                      const SizedBox(height: 8),
+                    ],
+                  ),
+                ),
               ),
             );
           },
@@ -222,14 +238,23 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final playerState = ref.read(playerProvider);
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (sheetContext) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SafeArea(
+            top: false,
+            maintainBottomViewPadding: true,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 8),
               Container(
@@ -338,6 +363,31 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 },
               ),
               ListTile(
+                leading: Icon(
+                  playerState.autoplayEnabled
+                      ? Icons.all_inclusive_rounded
+                      : Icons.sync_disabled_rounded,
+                  color: playerState.autoplayEnabled
+                      ? AppColors.accentGreen
+                      : AppColors.textPrimary,
+                ),
+                title: const Text('Autoplay (Song Radio)'),
+                subtitle: Text(
+                  playerState.autoplayEnabled
+                      ? 'On • Plays similar songs after queue ends'
+                      : 'Off',
+                  style: TextStyle(
+                    color: playerState.autoplayEnabled
+                        ? AppColors.accentGreen
+                        : AppColors.textSecondary,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  ref.read(playerProvider.notifier).toggleAutoplay();
+                },
+              ),
+              ListTile(
                 leading: const Icon(
                   Icons.queue_music_rounded,
                   color: AppColors.textPrimary,
@@ -353,9 +403,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 },
               ),
               const SizedBox(height: 8),
-            ],
+              ],
+            ),
           ),
-        );
+        ),
+      );
       },
     );
   }
@@ -422,6 +474,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
               ),
             ),
             child: SafeArea(
+              maintainBottomViewPadding: true,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Column(
@@ -539,47 +592,77 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: _showSleepTimerSheet,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 6,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  playerState.hasSleepTimer
-                                      ? Icons.bedtime_rounded
-                                      : Icons.bedtime_outlined,
-                                  color: playerState.hasSleepTimer
-                                      ? AppColors.accentGreen
-                                      : AppColors.textPrimary,
-                                  size: 22,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: _showSleepTimerSheet,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
                                 ),
-                                if (playerState.hasSleepTimer) ...[
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    playerState.sleepTimerEndOfTrack
-                                        ? 'End of track'
-                                        : _formatTime(
-                                            playerState.sleepTimerRemaining!,
-                                          ),
-                                    style: const TextStyle(
-                                      color: AppColors.accentGreen,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      playerState.hasSleepTimer
+                                          ? Icons.bedtime_rounded
+                                          : Icons.bedtime_outlined,
+                                      color: playerState.hasSleepTimer
+                                          ? AppColors.accentGreen
+                                          : AppColors.textPrimary,
+                                      size: 22,
                                     ),
-                                  ),
-                                ],
-                              ],
+                                    if (playerState.hasSleepTimer) ...[
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        playerState.sleepTimerEndOfTrack
+                                            ? 'End of track'
+                                            : _formatTime(
+                                                playerState
+                                                    .sleepTimerRemaining!,
+                                              ),
+                                        style: const TextStyle(
+                                          color: AppColors.accentGreen,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
+                            if (playerState.hasSleepTimer)
+                              IconButton(
+                                tooltip: 'Turn off sleep timer',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  ref
+                                      .read(playerProvider.notifier)
+                                      .cancelSleepTimer();
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Sleep timer turned off'),
+                                        backgroundColor: AppColors.elevated,
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                },
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: AppColors.accentGreen,
+                                  size: 18,
+                                ),
+                              ),
+                          ],
                         ),
                         Row(
                           mainAxisSize: MainAxisSize.min,

@@ -7,6 +7,7 @@ import 'package:spotify_app/models/track.dart';
 import 'package:spotify_app/providers/downloads_provider.dart';
 import 'package:spotify_app/providers/library_provider.dart';
 import 'package:spotify_app/providers/liked_songs_provider.dart';
+import 'package:spotify_app/providers/player_provider.dart';
 import 'package:spotify_app/ui/theme/colors.dart';
 
 /// Shows a dialog to create a new local playlist and returns it if created.
@@ -255,6 +256,8 @@ Future<void> showAddToPlaylistSheet(
         builder: (context, ref, _) {
           final playlists = ref.watch(playlistsProvider);
           return SafeArea(
+            top: false,
+            maintainBottomViewPadding: true,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -404,14 +407,23 @@ Future<void> showTrackOptionsSheet(
   final isDownloading = ref.read(trackDownloadProgressProvider(track.id)) != null;
   await showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: AppColors.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
     builder: (sheetContext) {
-      return SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      return ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: SafeArea(
+          top: false,
+          maintainBottomViewPadding: true,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 10),
             Container(
@@ -460,6 +472,46 @@ Future<void> showTrackOptionsSheet(
               onTap: () {
                 Navigator.pop(sheetContext);
                 ref.read(likedSongsProvider.notifier).toggleLike(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.playlist_play_rounded,
+                color: AppColors.textPrimary,
+              ),
+              title: const Text('Play next'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                await ref.read(playerProvider.notifier).playNext(track);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Playing "${track.title}" next'),
+                      backgroundColor: AppColors.elevated,
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.add_to_queue_rounded,
+                color: AppColors.textPrimary,
+              ),
+              title: const Text('Add to queue'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                await ref.read(playerProvider.notifier).addToQueue(track);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Added "${track.title}" to queue'),
+                      backgroundColor: AppColors.elevated,
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
               },
             ),
             ListTile(
@@ -548,6 +600,8 @@ Future<void> showTrackOptionsSheet(
               ),
             const SizedBox(height: 8),
           ],
+            ),
+          ),
         ),
       );
     },

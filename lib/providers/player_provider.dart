@@ -28,6 +28,7 @@ class AppPlayerState {
     this.duration = Duration.zero,
     this.shuffleEnabled = false,
     this.repeatMode = PlayerRepeatMode.off,
+    this.autoplayEnabled = true,
     this.sourceLabel = 'Search',
     this.dominantColor,
     this.errorMessage,
@@ -43,6 +44,7 @@ class AppPlayerState {
   final Duration duration;
   final bool shuffleEnabled;
   final PlayerRepeatMode repeatMode;
+  final bool autoplayEnabled;
   final String sourceLabel;
   final Color? dominantColor;
   final String? errorMessage;
@@ -65,7 +67,8 @@ class AppPlayerState {
   bool get hasNext =>
       currentIndex >= 0 &&
       (currentIndex + 1 < queue.length ||
-          (repeatMode == PlayerRepeatMode.all && queue.isNotEmpty));
+          (repeatMode == PlayerRepeatMode.all && queue.isNotEmpty) ||
+          autoplayEnabled);
 
   bool get hasPrevious =>
       currentIndex >= 0 &&
@@ -93,6 +96,7 @@ class AppPlayerState {
     Duration? duration,
     bool? shuffleEnabled,
     PlayerRepeatMode? repeatMode,
+    bool? autoplayEnabled,
     String? sourceLabel,
     Color? dominantColor,
     bool clearDominantColor = false,
@@ -111,6 +115,7 @@ class AppPlayerState {
       duration: duration ?? this.duration,
       shuffleEnabled: shuffleEnabled ?? this.shuffleEnabled,
       repeatMode: repeatMode ?? this.repeatMode,
+      autoplayEnabled: autoplayEnabled ?? this.autoplayEnabled,
       sourceLabel: sourceLabel ?? this.sourceLabel,
       dominantColor:
           clearDominantColor ? null : (dominantColor ?? this.dominantColor),
@@ -174,6 +179,8 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   final Map<String, Color> _colorCache = {};
   final Map<String, _CachedStreamUrls> _streamCache = {};
   final Map<String, Future<List<String>>> _inFlightResolves = {};
+  final Map<String, List<Track>> _relatedCache = {};
+  final Map<String, Future<List<Track>>> _inFlightRelated = {};
   int _activePreResolves = 0;
   final Random _random = Random();
 
@@ -194,6 +201,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       state = state.copyWith(
         shuffleEnabled: saved.shuffleEnabled,
         repeatMode: saved.repeatMode,
+        autoplayEnabled: saved.autoplayEnabled,
       );
       return;
     }
@@ -209,6 +217,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       sourceLabel: saved.sourceLabel,
       shuffleEnabled: saved.shuffleEnabled,
       repeatMode: saved.repeatMode,
+      autoplayEnabled: saved.autoplayEnabled,
       isPlaying: false,
       isLoading: false,
     );
@@ -303,6 +312,8 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     final nextIdx = _computeNextIndex();
     if (nextIdx != null) {
       await _playQueueIndex(nextIdx);
+    } else if (state.autoplayEnabled) {
+      await _startAutoplayFrom(track);
     } else {
       await _player.pause();
       await _player.seek(Duration.zero);
@@ -358,8 +369,63 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
 
   Future<void> next() async {
     final nextIdx = _computeNextIndex();
-    if (nextIdx == null) return;
-    await _playQueueIndex(nextIdx);
+    if (nextIdx != null) {
+      await _playQueueIndex(nextIdx);
+      return;
+    }
+    final current = state.currentTrack;
+    if (state.autoplayEnabled && current != null) {
+      await _startAutoplayFrom(current);
+    }
+  }
+
+  /// Inserts [track] immediately after the current track and warms its stream.
+  Future<void> playNext(Track track) async {
+    if (state.queue.isEmpty || state.currentIndex < 0) {
+      await playTrack(track);
+      return;
+    }
+    final insertAt = state.currentIndex + 1;
+    final updated = List<Track>.of(state.queue)..insert(insertAt, track);
+    final current = state.currentTrack;
+    final unshuffled = List<Track>.of(_unshuffledQueue);
+    final curUnshuffledIdx =
+        current != null ? unshuffled.indexWhere((t) => t.id == current.id) : -1;
+    if (curUnshuffledIdx >= 0) {
+      unshuffled.insert(curUnshuffledIdx + 1, track);
+    } else {
+      unshuffled.add(track);
+    }
+    _unshuffledQueue = unshuffled;
+    state = state.copyWith(queue: updated);
+    unawaited(_preResolveTrack(track));
+  }
+
+  /// Appends [track] to the end of the active queue.
+  Future<void> addToQueue(Track track) async {
+    if (state.queue.isEmpty || state.currentIndex < 0) {
+      await playTrack(track);
+      return;
+    }
+    final updated = List<Track>.of(state.queue)..add(track);
+    _unshuffledQueue = List<Track>.of(_unshuffledQueue)..add(track);
+    state = state.copyWith(queue: updated);
+    unawaited(_preResolveNext());
+  }
+
+  void toggleAutoplay() {
+    final nextAutoplay = !state.autoplayEnabled;
+    state = state.copyWith(autoplayEnabled: nextAutoplay);
+    unawaited(
+      _sessionRepo.saveModes(
+        shuffleEnabled: state.shuffleEnabled,
+        repeatMode: state.repeatMode,
+        autoplayEnabled: nextAutoplay,
+      ),
+    );
+    if (nextAutoplay) {
+      unawaited(_preResolveNext());
+    }
   }
 
   Future<void> previous() async {
@@ -624,13 +690,101 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
 
   Future<void> _preResolveNext() async {
     final nextIdx = _computeNextIndex();
-    if (nextIdx == null) return;
+    if (nextIdx == null) {
+      final current = state.currentTrack;
+      if (state.autoplayEnabled && current != null) {
+        await _prefetchAutoplay(current);
+      }
+      return;
+    }
     await _preResolveTrack(state.queue[nextIdx]);
 
     // Also warm the track after next if still in queue.
     final secondIdx = nextIdx + 1;
     if (secondIdx < state.queue.length && secondIdx != state.currentIndex) {
       await _preResolveTrack(state.queue[secondIdx]);
+    }
+  }
+
+  Future<List<Track>> _getOrFetchRelated(Track seed) {
+    final cached = _relatedCache[seed.id];
+    if (cached != null) return Future.value(cached);
+    final inFlight = _inFlightRelated[seed.id];
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final tracks = await _source.getRelatedTracks(seed.trackUrl);
+        if (tracks.isNotEmpty) {
+          _relatedCache[seed.id] = tracks;
+        }
+        return tracks;
+      } finally {
+        _inFlightRelated.remove(seed.id);
+      }
+    }();
+    _inFlightRelated[seed.id] = future;
+    return future;
+  }
+
+  List<Track> _pickAutoplayTracks(Track seed, List<Track> candidates) {
+    final seenIds = state.queue.map((t) => t.id).toSet();
+    var filtered = candidates
+        .where((t) => t.id.isNotEmpty && !seenIds.contains(t.id))
+        .toList();
+    if (filtered.isEmpty) {
+      filtered = candidates
+          .where((t) => t.id.isNotEmpty && t.id != seed.id)
+          .toList();
+    }
+    return filtered.take(12).toList(growable: false);
+  }
+
+  Future<void> _prefetchAutoplay(Track seed) async {
+    if (seed.trackUrl.trim().isEmpty) return;
+    try {
+      final related = await _getOrFetchRelated(seed);
+      final picks = _pickAutoplayTracks(seed, related);
+      if (picks.isNotEmpty) {
+        await _preResolveTrack(picks.first);
+      }
+    } catch (_) {
+      // Silent prefetch; playback handles fallback cleanly.
+    }
+  }
+
+  Future<void> _startAutoplayFrom(Track seed) async {
+    final token = ++_playRequestToken;
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      final related = await _getOrFetchRelated(seed);
+      if (token != _playRequestToken) return;
+      final picks = _pickAutoplayTracks(seed, related);
+      if (picks.isEmpty) {
+        await _player.pause();
+        await _player.seek(Duration.zero);
+        state = state.copyWith(isLoading: false, position: Duration.zero);
+        unawaited(_sessionRepo.savePosition(Duration.zero));
+        return;
+      }
+
+      final nextIndex = state.queue.length;
+      final updatedQueue = [...state.queue, ...picks];
+      _unshuffledQueue = [..._unshuffledQueue, ...picks];
+      state = state.copyWith(
+        queue: updatedQueue,
+        sourceLabel: 'Song Radio',
+      );
+      await _playQueueIndex(nextIndex);
+    } catch (_) {
+      if (token != _playRequestToken) return;
+      await _player.pause();
+      await _player.seek(Duration.zero);
+      state = state.copyWith(
+        isLoading: false,
+        position: Duration.zero,
+      );
+      unawaited(_sessionRepo.savePosition(Duration.zero));
     }
   }
 

@@ -145,6 +145,9 @@ abstract class MusicSource {
   Future<ArtistDetailsResult> fetchArtistDetails(String artistUrl) async {
     throw const MusicSourceException('Artist lookup is not supported.');
   }
+
+  /// Returns related/recommended tracks for continuous autoplay ("Song Radio").
+  Future<List<Track>> getRelatedTracks(String trackUrl) async => const [];
 }
 
 /// User-friendly error thrown by [MusicSource] implementations.

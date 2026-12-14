@@ -43,7 +43,10 @@ class QueueScreen extends ConsumerWidget {
             ),
         ],
       ),
-      body: currentTrack == null
+      body: SafeArea(
+        top: false,
+        maintainBottomViewPadding: true,
+        child: currentTrack == null
           ? Center(
               child: Text(
                 'Nothing in queue right now.',
@@ -67,7 +70,59 @@ class QueueScreen extends ConsumerWidget {
                 ),
                 _NowPlayingTile(track: currentTrack),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 0),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.all_inclusive_rounded,
+                          size: 20,
+                          color: playerState.autoplayEnabled
+                              ? AppColors.accentGreen
+                              : AppColors.iconSubdued,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Autoplay',
+                                style: textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                'Play similar songs when queue ends',
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch.adaptive(
+                          value: playerState.autoplayEnabled,
+                          activeTrackColor: AppColors.accentGreen,
+                          onChanged: (_) => ref
+                              .read(playerProvider.notifier)
+                              .toggleAutoplay(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: Text(
                     'Next in queue',
                     style: textTheme.titleSmall?.copyWith(
@@ -82,7 +137,9 @@ class QueueScreen extends ConsumerWidget {
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 32),
                             child: Text(
-                              'No upcoming tracks. Play a song from a list or search results to build a queue.',
+                              playerState.autoplayEnabled
+                                  ? 'Queue is empty. Autoplay will pick similar songs when this track finishes.'
+                                  : 'No upcoming tracks. Use "Add to queue" or "Play next" from any song menu.',
                               textAlign: TextAlign.center,
                               style: textTheme.bodySmall,
                             ),
@@ -133,6 +190,7 @@ class QueueScreen extends ConsumerWidget {
                 ),
               ],
             ),
+      ),
     );
   }
 }

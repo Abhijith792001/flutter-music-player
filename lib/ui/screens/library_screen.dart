@@ -34,12 +34,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _openCreateOrImportSheet() {
     showModalBottomSheet<void>(
       context: context,
+      useSafeArea: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (sheetContext) {
         return SafeArea(
+          top: false,
+          maintainBottomViewPadding: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

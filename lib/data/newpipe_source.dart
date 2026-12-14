@@ -184,6 +184,17 @@ class NewPipeSource implements MusicSource {
   }
 
   @override
+  Future<List<Track>> getRelatedTracks(String trackUrl) async {
+    if (trackUrl.trim().isEmpty) return const [];
+    return _runGuarded(() async {
+      final result = await VideoExtractor.getRelatedStreams(trackUrl);
+      return _mapVideos(result.videos)
+          .where((t) => t.trackUrl != trackUrl)
+          .toList(growable: false);
+    });
+  }
+
+  @override
   Future<List<Track>> playlistTracks(String playlistUrl) async {
     if (playlistUrl.trim().isEmpty) {
       throw const MusicSourceException('Playlist URL is missing.');

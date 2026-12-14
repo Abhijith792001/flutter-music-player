@@ -456,7 +456,11 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: SafeArea(top: false, child: MiniPlayer()),
+            child: SafeArea(
+              top: false,
+              maintainBottomViewPadding: true,
+              child: MiniPlayer(),
+            ),
           ),
         ],
       ),

@@ -23,6 +23,7 @@ class SavedPlaybackSession {
     this.sourceLabel = 'Search',
     this.shuffleEnabled = false,
     this.repeatMode = PlayerRepeatMode.off,
+    this.autoplayEnabled = true,
   });
 
   final Track? track;
@@ -30,6 +31,7 @@ class SavedPlaybackSession {
   final String sourceLabel;
   final bool shuffleEnabled;
   final PlayerRepeatMode repeatMode;
+  final bool autoplayEnabled;
 }
 
 /// Persists the last played track metadata, playback position, and modes.
@@ -45,6 +47,7 @@ class SessionRepository {
   static const _keySourceLabel = 'last_source_label';
   static const _keyShuffle = 'shuffle_enabled';
   static const _keyRepeat = 'repeat_mode';
+  static const _keyAutoplay = 'autoplay_enabled';
 
   SavedPlaybackSession load() {
     Track? track;
@@ -67,6 +70,7 @@ class SessionRepository {
     final sourceLabel = _prefs.getString(_keySourceLabel) ?? 'Search';
     final shuffle = _prefs.getBool(_keyShuffle) ?? false;
     final repeat = PlayerRepeatMode.fromName(_prefs.getString(_keyRepeat));
+    final autoplay = _prefs.getBool(_keyAutoplay) ?? true;
 
     return SavedPlaybackSession(
       track: track,
@@ -74,6 +78,7 @@ class SessionRepository {
       sourceLabel: sourceLabel,
       shuffleEnabled: shuffle,
       repeatMode: repeat,
+      autoplayEnabled: autoplay,
     );
   }
 
@@ -96,10 +101,12 @@ class SessionRepository {
   Future<void> saveModes({
     required bool shuffleEnabled,
     required PlayerRepeatMode repeatMode,
+    bool? autoplayEnabled,
   }) async {
     await Future.wait([
       _prefs.setBool(_keyShuffle, shuffleEnabled),
       _prefs.setString(_keyRepeat, repeatMode.name),
+      if (autoplayEnabled != null) _prefs.setBool(_keyAutoplay, autoplayEnabled),
     ]);
   }
 }
