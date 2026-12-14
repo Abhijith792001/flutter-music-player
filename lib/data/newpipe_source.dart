@@ -163,8 +163,8 @@ class NewPipeSource implements MusicSource {
         }
       }
 
-      addCandidate(video.audioWithHighestQuality?.url);
       addCandidate(video.audioWithBestAacQuality?.url);
+      addCandidate(video.audioWithHighestQuality?.url);
       for (final s in streams) {
         addCandidate(s.url);
       }

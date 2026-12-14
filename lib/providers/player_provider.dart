@@ -166,7 +166,10 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   }
 
   static const int _maxStreamCacheEntries = 60;
-  static const int _maxConcurrentPreResolves = 2;
+  static const int _maxConcurrentPreResolves = 1;
+  static const int _maxPlaybackCandidates = 4;
+  static const Duration _resolveTimeout = Duration(seconds: 15);
+  static const Duration _loadTimeout = Duration(seconds: 10);
 
   final MusicSource _source;
   final SessionRepository _sessionRepo;
@@ -190,6 +193,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   bool _needsInitialLoad = false;
   DateTime _lastPositionPersist = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _sleepTimer;
+  Timer? _preResolveDelayTimer;
   int _sleepTimerGeneration = 0;
   Duration _lastListenPosition = Duration.zero;
   int _pendingListenMs = 0;
@@ -255,6 +259,14 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
         state = state.copyWith(position: pos);
         final currentTrack = state.currentTrack;
         if (_player.playing && currentTrack != null) {
+          if (state.autoplayEnabled &&
+              _computeNextIndex() == null &&
+              state.duration > Duration.zero &&
+              (state.duration - pos) <= const Duration(seconds: 25) &&
+              !_relatedCache.containsKey(currentTrack.id) &&
+              !_inFlightRelated.containsKey(currentTrack.id)) {
+            unawaited(_prefetchAutoplay(currentTrack));
+          }
           if (_pendingListenTrack?.id != currentTrack.id) {
             _flushListenProgress();
             _pendingListenTrack = currentTrack;
@@ -469,6 +481,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     Duration initialPosition = Duration.zero,
   }) async {
     if (index < 0 || index >= state.queue.length) return;
+    _preResolveDelayTimer?.cancel();
     _flushListenProgress();
     final track = state.queue[index];
     final token = ++_playRequestToken;
@@ -509,8 +522,16 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
         _isTransitioning = false;
         _handler.setResolving(false);
         state = state.copyWith(isLoading: false);
-        unawaited(_preResolveNext());
+        _schedulePreResolveNext(token);
       }
+    } on TimeoutException {
+      if (token != _playRequestToken) return;
+      _isTransitioning = false;
+      _handler.setResolving(false);
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Connection timed out while loading "${track.title}".',
+      );
     } on MusicSourceException catch (e) {
       if (token != _playRequestToken) return;
       _isTransitioning = false;
@@ -580,7 +601,6 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     await _setSourceAndPlay(
       track,
       freshCandidates.first,
-      headers: _source.streamHeaders,
       initialPosition: initialPosition,
     );
   }
@@ -591,17 +611,21 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     List<String> candidates, {
     required Duration initialPosition,
   }) async {
-    PlayerException? lastError;
+    Object? lastError;
     final defaultHeaders = _source.streamHeaders;
+    final limit = candidates.length < _maxPlaybackCandidates
+        ? candidates.length
+        : _maxPlaybackCandidates;
 
-    for (var i = 0; i < candidates.length; i++) {
+    for (var i = 0; i < limit; i++) {
       if (token != _playRequestToken) return false;
       final url = candidates[i];
+      // Try native ExoPlayer headers first (faster & avoids UA mismatch),
+      // then fall back to extractor headers on the primary stream.
       try {
         await _setSourceAndPlay(
           track,
           url,
-          headers: defaultHeaders,
           initialPosition: initialPosition,
         );
         return true;
@@ -611,26 +635,36 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
         debugPrint(
           '[PlayerNotifier] Stream candidate $i failed (${e.message}, code=${e.code})',
         );
-        // On primary candidate failure with headers, also try direct request without headers.
-        if (i == 0 && defaultHeaders != null) {
-          try {
-            await _setSourceAndPlay(
-              track,
-              url,
-              initialPosition: initialPosition,
-            );
-            return true;
-          } on PlayerException catch (eNoHdr) {
-            lastError = eNoHdr;
-            if (token != _playRequestToken) return false;
-          }
+      } on TimeoutException catch (e) {
+        lastError = e;
+        if (token != _playRequestToken) return false;
+        debugPrint('[PlayerNotifier] Stream candidate $i timed out');
+        unawaited(_player.stop());
+      }
+
+      if (i == 0 && defaultHeaders != null) {
+        try {
+          await _setSourceAndPlay(
+            track,
+            url,
+            headers: defaultHeaders,
+            initialPosition: initialPosition,
+          );
+          return true;
+        } on PlayerException catch (eHdr) {
+          lastError = eHdr;
+          if (token != _playRequestToken) return false;
+        } on TimeoutException catch (eHdr) {
+          lastError = eHdr;
+          if (token != _playRequestToken) return false;
+          unawaited(_player.stop());
         }
       }
     }
 
     if (lastError != null) {
       debugPrint(
-        '[PlayerNotifier] Exhausted ${candidates.length} stream candidates (${lastError.message})',
+        '[PlayerNotifier] Exhausted $limit stream candidates ($lastError)',
       );
     }
     return false;
@@ -651,7 +685,9 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
 
   Future<List<String>> _resolveAndCache(Track track) async {
     try {
-      final urls = await _source.resolveAudioCandidates(track.trackUrl);
+      final urls = await _source
+          .resolveAudioCandidates(track.trackUrl)
+          .timeout(_resolveTimeout);
       if (urls.isNotEmpty) {
         if (_streamCache.length >= _maxStreamCacheEntries) {
           _streamCache.remove(_streamCache.keys.first);
@@ -667,6 +703,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   /// Warms up stream URL resolution for [track] (e.g. on pointer down) so
   /// tapping it starts playback immediately without duplicate extraction.
   void preResolveTrack(Track track) {
+    if (_isTransitioning) return;
     unawaited(_preResolveTrack(track));
   }
 
@@ -688,22 +725,19 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     }
   }
 
-  Future<void> _preResolveNext() async {
-    final nextIdx = _computeNextIndex();
-    if (nextIdx == null) {
-      final current = state.currentTrack;
-      if (state.autoplayEnabled && current != null) {
-        await _prefetchAutoplay(current);
-      }
-      return;
-    }
-    await _preResolveTrack(state.queue[nextIdx]);
+  void _schedulePreResolveNext(int token) {
+    _preResolveDelayTimer?.cancel();
+    _preResolveDelayTimer = Timer(const Duration(seconds: 2), () {
+      if (token != _playRequestToken || _isTransitioning) return;
+      unawaited(_preResolveNext());
+    });
+  }
 
-    // Also warm the track after next if still in queue.
-    final secondIdx = nextIdx + 1;
-    if (secondIdx < state.queue.length && secondIdx != state.currentIndex) {
-      await _preResolveTrack(state.queue[secondIdx]);
-    }
+  Future<void> _preResolveNext() async {
+    if (_isTransitioning) return;
+    final nextIdx = _computeNextIndex();
+    if (nextIdx == null) return;
+    await _preResolveTrack(state.queue[nextIdx]);
   }
 
   Future<List<Track>> _getOrFetchRelated(Track seed) {
@@ -799,11 +833,13 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       headers: headers,
     );
 
-    await _player.setAudioSource(
-      source,
-      initialPosition:
-          initialPosition > Duration.zero ? initialPosition : Duration.zero,
-    );
+    await _player
+        .setAudioSource(
+          source,
+          initialPosition:
+              initialPosition > Duration.zero ? initialPosition : Duration.zero,
+        )
+        .timeout(_loadTimeout);
     _handler.setResolving(false);
     // just_audio's play() Future completes only when playback stops/pauses,
     // so do not await it here or loading state & pre-resolve stay blocked.
@@ -1072,6 +1108,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   @override
   void dispose() {
     _sleepTimer?.cancel();
+    _preResolveDelayTimer?.cancel();
     _flushListenProgress();
     for (final sub in _subscriptions) {
       sub.cancel();

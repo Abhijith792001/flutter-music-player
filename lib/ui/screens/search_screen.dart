@@ -111,7 +111,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen<SearchState>(searchProvider, (prev, next) {
-      if (next.query.isNotEmpty && _controller.text != next.query) {
+      if (next.query.isNotEmpty &&
+          prev?.query != next.query &&
+          _controller.text.trim() != next.query) {
         _controller.text = next.query;
         _controller.selection =
             TextSelection.collapsed(offset: next.query.length);
