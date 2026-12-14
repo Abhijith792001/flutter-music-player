@@ -133,6 +133,20 @@ class NewPipeSource implements MusicSource {
 
   @override
   Future<String> resolveAudioUrl(String trackUrl) async {
+    final ordered = await resolveAudioCandidates(trackUrl);
+    // Advance through candidate streams only when retrying within 20 seconds;
+    // otherwise start fresh at the highest-priority stream.
+    final now = DateTime.now();
+    final prev = _recentResolveAttempts[trackUrl];
+    final isQuickRetry =
+        prev != null && now.difference(prev.at) < const Duration(seconds: 20);
+    final nextIndex = isQuickRetry ? (prev.attempt + 1) % ordered.length : 0;
+    _recentResolveAttempts[trackUrl] = (attempt: nextIndex, at: now);
+    return ordered[nextIndex];
+  }
+
+  @override
+  Future<List<String>> resolveAudioCandidates(String trackUrl) async {
     if (trackUrl.trim().isEmpty) {
       throw const MusicSourceException('Track URL is missing.');
     }
@@ -165,15 +179,7 @@ class NewPipeSource implements MusicSource {
             'No playable audio stream was found for this track.');
       }
 
-      // Advance through candidate streams only when retrying within 20 seconds;
-      // otherwise start fresh at the highest-quality audio stream.
-      final now = DateTime.now();
-      final prev = _recentResolveAttempts[trackUrl];
-      final isQuickRetry =
-          prev != null && now.difference(prev.at) < const Duration(seconds: 20);
-      final nextIndex = isQuickRetry ? (prev.attempt + 1) % ordered.length : 0;
-      _recentResolveAttempts[trackUrl] = (attempt: nextIndex, at: now);
-      return ordered[nextIndex];
+      return ordered;
     });
   }
 

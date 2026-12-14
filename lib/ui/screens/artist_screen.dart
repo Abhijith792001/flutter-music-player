@@ -231,6 +231,9 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> {
                         track: track,
                         isActive: isActive,
                         isLoading: isActive && playerState.isLoading,
+                        onTapDown: () => ref
+                            .read(playerProvider.notifier)
+                            .preResolveTrack(track),
                         onTap: () {
                           ref.read(playerProvider.notifier).playFromList(
                                 tracks,

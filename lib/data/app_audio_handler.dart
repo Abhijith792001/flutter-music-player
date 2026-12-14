@@ -24,7 +24,18 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  final AudioPlayer player = AudioPlayer();
+  final AudioPlayer player = AudioPlayer(
+    useProxyForRequestHeaders: false,
+    audioLoadConfiguration: const AudioLoadConfiguration(
+      androidLoadControl: AndroidLoadControl(
+        minBufferDuration: Duration(seconds: 15),
+        maxBufferDuration: Duration(seconds: 45),
+        bufferForPlaybackDuration: Duration(milliseconds: 500),
+        bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1200),
+        prioritizeTimeOverSizeThresholds: true,
+      ),
+    ),
+  );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
 
   Future<void> Function()? onPlayRequested;

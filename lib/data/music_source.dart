@@ -111,6 +111,12 @@ abstract class MusicSource {
   Future<String> resolveAudioUrl(String trackUrl);
   Future<List<Track>> playlistTracks(String playlistUrl);
 
+  /// Returns ordered candidate playback URLs (highest priority first) so
+  /// playback fallback can try alternate streams without re-extracting.
+  Future<List<String>> resolveAudioCandidates(String trackUrl) async {
+    return [await resolveAudioUrl(trackUrl)];
+  }
+
   /// Optional HTTP headers required when streaming resolved URLs.
   Map<String, String>? get streamHeaders => null;
 

@@ -106,12 +106,13 @@ class AppPlayerState {
   }
 }
 
-class _CachedStreamUrl {
-  const _CachedStreamUrl(this.url, this.fetchedAt);
-  final String url;
+class _CachedStreamUrls {
+  const _CachedStreamUrls(this.urls, this.fetchedAt);
+  final List<String> urls;
   final DateTime fetchedAt;
 
   bool get isFresh =>
+      urls.isNotEmpty &&
       DateTime.now().difference(fetchedAt) < const Duration(hours: 2);
 }
 
@@ -136,6 +137,9 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     _restoreSession();
   }
 
+  static const int _maxStreamCacheEntries = 60;
+  static const int _maxConcurrentPreResolves = 2;
+
   final MusicSource _source;
   final SessionRepository _sessionRepo;
   final AppAudioHandler _handler;
@@ -143,8 +147,9 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
   AudioPlayer get _player => _handler.player;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final Map<String, Color> _colorCache = {};
-  final Map<String, _CachedStreamUrl> _streamCache = {};
-  final Set<String> _preResolvingIds = {};
+  final Map<String, _CachedStreamUrls> _streamCache = {};
+  final Map<String, Future<List<String>>> _inFlightResolves = {};
+  int _activePreResolves = 0;
   final Random _random = Random();
 
   List<Track> _unshuffledQueue = [];
@@ -178,6 +183,7 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
       isLoading: false,
     );
     unawaited(_loadDominantColor(track));
+    unawaited(_preResolveTrack(track));
   }
 
   void _bindPlayerStreams() {
@@ -406,71 +412,144 @@ class PlayerNotifier extends StateNotifier<AppPlayerState> {
     int token, {
     Duration initialPosition = Duration.zero,
   }) async {
-    final cached = _streamCache[track.id];
-    final streamUrl = (cached != null && cached.isFresh)
-        ? cached.url
-        : await _resolveAndCache(track);
+    final candidates = await _getOrResolveCandidates(track);
     if (token != _playRequestToken) return;
 
-    try {
-      await _setSourceAndPlay(
-        track,
-        streamUrl,
-        initialPosition: initialPosition,
-      );
-    } on PlayerException catch (e) {
-      if (token != _playRequestToken) return;
-      _streamCache.clear();
-      debugPrint(
-        '[PlayerNotifier] Playback failed (${e.message}, code=${e.code}), re-resolving with headers...',
-      );
-      final retryUrl = await _resolveAndCache(track);
-      if (token != _playRequestToken) return;
+    final played = await _tryPlayCandidates(
+      track,
+      token,
+      candidates,
+      initialPosition: initialPosition,
+    );
+    if (played || token != _playRequestToken) return;
+
+    // All cached candidates failed (e.g. expired URL); invalidate only this track.
+    _streamCache.remove(track.id);
+    debugPrint(
+      '[PlayerNotifier] All cached streams failed for "${track.title}", re-resolving...',
+    );
+    final freshCandidates = await _getOrResolveCandidates(track);
+    if (token != _playRequestToken) return;
+
+    await _setSourceAndPlay(
+      track,
+      freshCandidates.first,
+      headers: _source.streamHeaders,
+      initialPosition: initialPosition,
+    );
+  }
+
+  Future<bool> _tryPlayCandidates(
+    Track track,
+    int token,
+    List<String> candidates, {
+    required Duration initialPosition,
+  }) async {
+    PlayerException? lastError;
+    final defaultHeaders = _source.streamHeaders;
+
+    for (var i = 0; i < candidates.length; i++) {
+      if (token != _playRequestToken) return false;
+      final url = candidates[i];
       try {
         await _setSourceAndPlay(
           track,
-          retryUrl,
-          headers: _source.streamHeaders,
+          url,
+          headers: defaultHeaders,
           initialPosition: initialPosition,
         );
-      } on PlayerException catch (e2) {
-        if (token != _playRequestToken) return;
-        _streamCache.remove(track.id);
+        return true;
+      } on PlayerException catch (e) {
+        lastError = e;
+        if (token != _playRequestToken) return false;
         debugPrint(
-          '[PlayerNotifier] Retry with headers failed (${e2.message}), trying fallback stream...',
+          '[PlayerNotifier] Stream candidate $i failed (${e.message}, code=${e.code})',
         );
-        final fallbackUrl = await _resolveAndCache(track);
-        if (token != _playRequestToken) return;
-        await _setSourceAndPlay(
-          track,
-          fallbackUrl,
-          initialPosition: initialPosition,
-        );
+        // On primary candidate failure with headers, also try direct request without headers.
+        if (i == 0 && defaultHeaders != null) {
+          try {
+            await _setSourceAndPlay(
+              track,
+              url,
+              initialPosition: initialPosition,
+            );
+            return true;
+          } on PlayerException catch (eNoHdr) {
+            lastError = eNoHdr;
+            if (token != _playRequestToken) return false;
+          }
+        }
       }
+    }
+
+    if (lastError != null) {
+      debugPrint(
+        '[PlayerNotifier] Exhausted ${candidates.length} stream candidates (${lastError.message})',
+      );
+    }
+    return false;
+  }
+
+  Future<List<String>> _getOrResolveCandidates(Track track) {
+    final cached = _streamCache[track.id];
+    if (cached != null && cached.isFresh) {
+      return Future.value(cached.urls);
+    }
+    final existing = _inFlightResolves[track.id];
+    if (existing != null) return existing;
+
+    final future = _resolveAndCache(track);
+    _inFlightResolves[track.id] = future;
+    return future;
+  }
+
+  Future<List<String>> _resolveAndCache(Track track) async {
+    try {
+      final urls = await _source.resolveAudioCandidates(track.trackUrl);
+      if (urls.isNotEmpty) {
+        if (_streamCache.length >= _maxStreamCacheEntries) {
+          _streamCache.remove(_streamCache.keys.first);
+        }
+        _streamCache[track.id] = _CachedStreamUrls(urls, DateTime.now());
+      }
+      return urls;
+    } finally {
+      _inFlightResolves.remove(track.id);
     }
   }
 
-  Future<String> _resolveAndCache(Track track) async {
-    final url = await _source.resolveAudioUrl(track.trackUrl);
-    _streamCache[track.id] = _CachedStreamUrl(url, DateTime.now());
-    return url;
+  /// Warms up stream URL resolution for [track] (e.g. on pointer down) so
+  /// tapping it starts playback immediately without duplicate extraction.
+  void preResolveTrack(Track track) {
+    unawaited(_preResolveTrack(track));
+  }
+
+  Future<void> _preResolveTrack(Track track) async {
+    if (track.trackUrl.trim().isEmpty) return;
+    final existing = _streamCache[track.id];
+    if (existing != null && existing.isFresh) return;
+    if (_inFlightResolves.containsKey(track.id)) return;
+    if (_activePreResolves >= _maxConcurrentPreResolves) return;
+
+    _activePreResolves++;
+    try {
+      await _getOrResolveCandidates(track);
+    } catch (_) {
+      // Pre-resolution failures are silent; real playback handles retries/errors.
+    } finally {
+      _activePreResolves--;
+    }
   }
 
   Future<void> _preResolveNext() async {
     final nextIdx = _computeNextIndex();
     if (nextIdx == null) return;
-    final nextTrack = state.queue[nextIdx];
-    final existing = _streamCache[nextTrack.id];
-    if (existing != null && existing.isFresh) return;
-    if (_preResolvingIds.contains(nextTrack.id)) return;
+    await _preResolveTrack(state.queue[nextIdx]);
 
-    _preResolvingIds.add(nextTrack.id);
-    try {
-      await _resolveAndCache(nextTrack);
-    } catch (_) {
-      // Pre-resolution failures are silent; real playback handles retries/errors.
-    } finally {
-      _preResolvingIds.remove(nextTrack.id);
+    // Also warm the track after next if still in queue.
+    final secondIdx = nextIdx + 1;
+    if (secondIdx < state.queue.length && secondIdx != state.currentIndex) {
+      await _preResolveTrack(state.queue[secondIdx]);
     }
   }
 

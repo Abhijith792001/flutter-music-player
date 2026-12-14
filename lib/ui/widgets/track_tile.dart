@@ -11,6 +11,7 @@ class TrackTile extends StatelessWidget {
     super.key,
     required this.track,
     required this.onTap,
+    this.onTapDown,
     this.onMore,
     this.isActive = false,
     this.isLoading = false,
@@ -18,6 +19,7 @@ class TrackTile extends StatelessWidget {
 
   final Track track;
   final VoidCallback onTap;
+  final VoidCallback? onTapDown;
   final VoidCallback? onMore;
   final bool isActive;
   final bool isLoading;
@@ -32,6 +34,7 @@ class TrackTile extends StatelessWidget {
     return PressScale(
       scaleFactor: 0.985,
       child: InkWell(
+        onTapDown: onTapDown != null ? (_) => onTapDown!() : null,
         onTap: onTap,
         splashColor: AppColors.pressed.withValues(alpha: 0.45),
         highlightColor: AppColors.pressed.withValues(alpha: 0.3),

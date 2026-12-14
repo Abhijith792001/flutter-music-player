@@ -268,6 +268,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 track: track,
                 isActive: isActive,
                 isLoading: isActive && playerState.isLoading,
+                onTapDown: () =>
+                    ref.read(playerProvider.notifier).preResolveTrack(track),
                 onTap: () {
                   FocusScope.of(context).unfocus();
                   ref.read(playerProvider.notifier).playFromList(
